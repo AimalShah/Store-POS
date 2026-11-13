@@ -61,6 +61,10 @@ function fakePrinter() {
     text: recorder('text'),
     setTextSize: recorder('setTextSize'),
     setTextNormal: recorder('setTextNormal'),
+    printImageBuffer: async (buf) => {
+      calls.push(['printImageBuffer', buf]);
+      return Buffer.from([]);
+    },
     printImage: async (logoPath) => {
       calls.push(['printImage', logoPath]);
       return Buffer.from([]);
@@ -138,7 +142,7 @@ describe('Thermal: receipt and KOT formatting', () => {
     expect(printed).toContain('ORDER #001');
     expect(printed).toContain('Burger Bar');
     expect(printed).toContain('TOTAL');
-    expect(printed).toContain('cash');
+    expect(printed).toContain('Cash');
   });
 
   test('writeReceipt prints selected variants and modifiers on each line (matches the on-screen invoice)', () => {
@@ -196,7 +200,7 @@ describe('Thermal: receipt and KOT formatting', () => {
       { store: 'Burger Bar', symbol: '$' }
     );
     const printed = p.calls.map((c) => c[1]).join(' ');
-    expect(printed).toContain('- Junior (-$2.00)');
+    expect(printed).toMatch(/Junior\s+-\$2\.00/);
     expect(printed).not.toContain('+-');
   });
 
@@ -272,10 +276,10 @@ describe('Thermal: receipt and KOT formatting', () => {
       { store: 'Burger Bar', symbol: '$' }
     );
     const printed = p.calls.map((c) => c[1]).join(' ');
-    expect(printed).toContain('2x Family Deal');
-    expect(printed).toContain('- Chicken Burger x1');
-    expect(printed).toContain('- Fries x2');
-    expect(printed).toContain('- Cola x2');
+    expect(printed).toContain('Family Deal');
+    expect(printed).toContain('-> Chicken Burger x1');
+    expect(printed).toContain('-> Fries x2');
+    expect(printed).toContain('-> Cola x2');
   });
 
   test('writeReceipt prints a thank-you footer by default and the store footer when set', () => {
@@ -320,6 +324,42 @@ describe('Thermal: receipt and KOT formatting', () => {
     expect(customFooter).not.toContain('Thank you for your visit!');
   });
 
+  test('writeReceipt matches the on-screen bill: solid rules (not dotted), no blank padding, Qty/Item/Amount table', async () => {
+    const p = fakePrinter();
+    await writeReceipt(
+      p,
+      {
+        ref_number: 'INV-20240101-009',
+        date: '2024-01-01T12:00:00Z',
+        user: 'admin',
+        items: [{ quantity: 2, name: 'Burger', price: 5 }],
+        subtotal: 10,
+        discount: 0,
+        tax: 0,
+        total: 10,
+        change: 0,
+        payment_breakdown: [{ method: 'cash', amount: 10 }],
+      },
+      { store: 'Burger Bar', symbol: '$' }
+    );
+    // never the dotted '=' drawLine(); never blank padding lines
+    expect(p.calls.some((c) => c[0] === 'drawLine')).toBe(false);
+    expect(p.calls.some((c) => c[0] === 'newLine')).toBe(false);
+
+    const lines = p.calls.filter((c) => c[0] === 'println').map((c) => c[1]);
+    // four solid, full-width rules like the on-screen bill
+    const rules = lines.filter((l) => /^\u2500+$/.test(l));
+    expect(rules).toHaveLength(4);
+    expect(rules.every((l) => l.length === 32)).toBe(true);
+    expect(lines.some((l) => /^\s*Qty\s+Item\s+Amount$/.test(l))).toBe(true);
+    expect(lines.some((l) => /^\s*2\s+Burger\s+\$10\.00$/.test(l))).toBe(true);
+    // no "ITEMS"/"PAYMENT"/"THANK YOU!" section banners and no per-unit "each" line
+    const all = p.calls.map((c) => c[1]).join('\n');
+    expect(all).not.toMatch(/ITEMS|PAYMENT|THANK YOU!|each/);
+    // totals block ends with the cut, nothing after it
+    expect(p.calls[p.calls.length - 1][0]).toBe('cut');
+  });
+
   test('writeReceipt prints the store logo image when a path is provided', async () => {
     const p = fakePrinter();
     await writeReceipt(
@@ -340,6 +380,22 @@ describe('Thermal: receipt and KOT formatting', () => {
     );
     const imageCall = p.calls.find((c) => c[0] === 'printImage');
     expect(imageCall).toEqual(['printImage', '/tmp/opencode/pos-logo.png']);
+  });
+
+  test('writeReceipt prints a prepared logo buffer centered at the top, before the store name', async () => {
+    const p = fakePrinter();
+    const logoBuffer = Buffer.from('png');
+    await writeReceipt(
+      p,
+      { ref_number: 'INV-20240101-010', date: '2024-01-01T12:00:00Z', items: [], subtotal: 0, discount: 0, tax: 0, total: 0, change: 0 },
+      { store: 'Burger Bar', symbol: '$' },
+      { logoBuffer, logoPath: '/tmp/ignored.jpg' }
+    );
+    const names = p.calls.map((c) => c[0]);
+    expect(p.calls.find((c) => c[0] === 'printImageBuffer')[1]).toBe(logoBuffer);
+    expect(names.includes('printImage')).toBe(false); // buffer wins over the raw path
+    expect(names.indexOf('printImageBuffer')).toBeLessThan(names.indexOf('println'));
+    expect(names[names.indexOf('printImageBuffer') - 1]).toBe('alignCenter');
   });
 
   test('writeReceipt skips the logo image quietly when no path is provided', async () => {
@@ -387,6 +443,30 @@ describe('Thermal: receipt and KOT formatting', () => {
     const sizeCall = p.calls.find((c) => c[0] === 'setTextSize');
     expect(sizeCall).toEqual(['setTextSize', 2, 2]);
     expect(p.calls.some((c) => c[0] === 'setTextNormal')).toBe(true);
+  });
+
+  test('writeKot frames the KITCHEN ORDER token in a box border', () => {
+    const p = fakePrinter();
+    writeKot(p, {
+      ref_number: 'INV-2',
+      date: '2024-01-01T12:00:00Z',
+      items: [{ quantity: 1, name: 'Pizza', components: [] }],
+    });
+    const lines = p.calls.filter((c) => c[0] === 'println').map((c) => c[1]);
+    expect(
+      lines.some((l) => String(l).startsWith('\u250C') && String(l).endsWith('\u2510'))
+    ).toBe(true);
+    expect(
+      lines.some(
+        (l) =>
+          String(l).startsWith('\u2502') &&
+          String(l).endsWith('\u2502') &&
+          String(l).includes('KITCHEN ORDER')
+      )
+    ).toBe(true);
+    expect(
+      lines.some((l) => String(l).startsWith('\u2514') && String(l).endsWith('\u2518'))
+    ).toBe(true);
   });
 });
 

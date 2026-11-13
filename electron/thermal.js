@@ -123,25 +123,94 @@ function centered(printer, text) {
   printer.alignLeft();
 }
 
-function priceDeltaText(delta, symbol) {
-  const d = Number(delta) || 0;
-  if (d === 0) return '';
-  return ` (${d > 0 ? '+' : '-'}${money(Math.abs(d), symbol)})`;
+// Mirrors src/components/Invoice.tsx (the on-screen bill): same blocks, same
+// order, same labels, and the same four thin rules (above the table, under its
+// header, above the totals, above the footer). No blank padding lines — raise
+// SECTION_GAP to 1 if you ever want a blank line between blocks.
+const SECTION_GAP = 0;
+const QTY_W = 3;
+
+// Solid single line (CP437 box-drawing char 0xC4 — adjacent cells touch, so it
+// prints as one unbroken rule, unlike the '=' / '-' dotted drawLine()).
+const RULE_CHAR = '\u2500';
+
+function rule(printer, width) {
+  printer.alignLeft();
+  printer.println(RULE_CHAR.repeat(width));
 }
 
-export async function writeReceipt(printer, tx, settings, { logoPath } = {}) {
+function gap(printer) {
+  for (let i = 0; i < SECTION_GAP; i++) printer.newLine();
+}
+
+function signedMoney(delta, symbol) {
+  const d = Number(delta) || 0;
+  if (d === 0) return '';
+  return `${d > 0 ? '+' : '-'}${money(Math.abs(d), symbol)}`;
+}
+
+function centerCell(text, width) {
+  const s = String(text);
+  const left = Math.max(0, Math.floor((width - s.length) / 2));
+  return (' '.repeat(left) + s).padEnd(width, ' ');
+}
+
+function wrapText(text, width) {
+  const words = String(text ?? '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (let word of words) {
+    while (word.length > width) {
+      if (line) {
+        lines.push(line);
+        line = '';
+      }
+      lines.push(word.slice(0, width));
+      word = word.slice(width);
+    }
+    if (!line) line = word;
+    else if (line.length + 1 + word.length <= width) line += ` ${word}`;
+    else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+// One table row: Qty (centered) | Item (wrapped) | Amount (right-aligned).
+function tableRow(printer, widths, qty, name, amount, indent = 0) {
+  const { total, amount: amtW } = widths;
+  const nameW = Math.max(4, total - QTY_W - 1 - amtW - 1 - indent);
+  const lines = wrapText(name, nameW);
+  lines.forEach((text, i) => {
+    const qtyCell = i === 0 ? centerCell(qty, QTY_W) : ' '.repeat(QTY_W);
+    const amtCell = i === 0 ? String(amount).padStart(amtW, ' ') : ' '.repeat(amtW);
+    printer.println(`${qtyCell} ${' '.repeat(indent)}${text.padEnd(nameW, ' ')} ${amtCell}`.trimEnd());
+  });
+}
+
+export async function writeReceipt(printer, tx, settings, { logoPath, logoBuffer } = {}) {
   const symbol = settings?.symbol || 'Rs';
   const isVoided = Number(tx.status) === 2;
+  const items = Array.isArray(tx.items) ? tx.items : [];
+  const totalWidth = typeof printer.getWidth === 'function' ? printer.getWidth() : 32;
 
-  // ─────────────────────────────────────────────
-  // HEADER
-  // ─────────────────────────────────────────────
+  const row = (label, value, boldRow = false) => {
+    if (boldRow) printer.bold(true);
+    printer.leftRight(label, value);
+    if (boldRow) printer.bold(false);
+  };
 
-  if (logoPath) {
+  // Header: logo, store, address lines, contact
+  if (logoBuffer || logoPath) {
     try {
       printer.alignCenter();
-      await printer.printImage(logoPath);
-      printer.newLine();
+      // logoBuffer is the paper-sized, white-flattened PNG made by electron/logo.js;
+      // logoPath is the raw-file fallback (PNG only, printed at native size).
+      if (logoBuffer) await printer.printImageBuffer(logoBuffer);
+      else await printer.printImage(logoPath);
     } catch (err) {
       logger.warn({ err: err.message, logoPath }, `${DEBUG_TAG} Store logo image skipped`);
     }
@@ -149,214 +218,135 @@ export async function writeReceipt(printer, tx, settings, { logoPath } = {}) {
 
   printer.alignCenter();
   printer.bold(true);
-  printer.println(settings?.store || 'STORE POS');
+  printer.println(settings?.store || 'Store POS');
   printer.bold(false);
+  if (settings?.address_one) printer.println(settings.address_one);
+  if (settings?.address_two) printer.println(settings.address_two);
+  if (settings?.contact) printer.println(settings.contact);
 
-  if (settings?.address_one) {
-    printer.println(settings.address_one);
-  }
+  gap(printer);
 
-  if (settings?.address_two) {
-    printer.println(settings.address_two);
-  }
-
-  if (settings?.contact) {
-    printer.println(settings.contact);
-  }
-
-  printer.newLine();
-
-  // ─────────────────────────────────────────────
-  // ORDER HEADER
-  // ─────────────────────────────────────────────
-
-  printer.drawLine();
-
+  // Order number (+ voided marker, the on-screen watermark equivalent)
   printer.bold(true);
   printer.println(`ORDER #${orderNumber(tx)}`);
+  if (isVoided) printer.println('*** VOIDED ***');
   printer.bold(false);
 
-  if (isVoided) {
-    printer.bold(true);
-    printer.println('*** VOIDED ***');
-    printer.bold(false);
-  }
+  gap(printer);
 
-  printer.drawLine();
-
-  // ─────────────────────────────────────────────
-  // ORDER INFORMATION
-  // ─────────────────────────────────────────────
-
+  // Meta rows: label left, value right
   printer.alignLeft();
-
-  printer.println(`Date      : ${new Date(tx.date).toLocaleString()}`);
-  printer.println(`Cashier   : ${tx.user || '-'}`);
-  printer.println(`Customer  : ${tx.customer_name || 'Walk-in'}`);
+  row('Date', new Date(tx.date).toLocaleString());
+  row('Cashier', tx.user || '-');
+  row('Customer', tx.customer_name || 'Walk-in');
 
   if (tx.fulfillment) {
-    printer.println(`Fulfillment: ${cap(tx.fulfillment)}`);
+    row('Fulfillment', cap(tx.fulfillment));
+    if (tx.fulfillment === 'delivery') {
+      if (tx.delivery_name) row('Name', tx.delivery_name);
+      if (tx.delivery_contact) row('Contact', tx.delivery_contact);
+      if (tx.delivery_address) row('Address', tx.delivery_address);
+    }
   }
 
-  if (tx.fulfillment === 'delivery') {
-    if (tx.delivery_name) printer.println(`Name      : ${tx.delivery_name}`);
-    if (tx.delivery_contact) printer.println(`Contact   : ${tx.delivery_contact}`);
-    if (tx.delivery_address) printer.println(`Address   : ${tx.delivery_address}`);
+  gap(printer);
+  rule(printer, totalWidth);
+
+  // Items table: Qty | Item | Amount
+  const lineAmount = (item) => money(Number(item.price) * Number(item.quantity), symbol);
+  const amounts = ['Amount'];
+  for (const item of items) {
+    amounts.push(lineAmount(item));
+    for (const v of item.selectedVariants || []) amounts.push(signedMoney(v.priceDelta, symbol));
+    for (const m of item.selectedModifiers || []) amounts.push(signedMoney(m.priceDelta, symbol));
+    if ((item.components || []).length) amounts.push(money(0, symbol));
   }
-
-  printer.newLine();
-
-  // ─────────────────────────────────────────────
-  // ITEMS
-  // ─────────────────────────────────────────────
-
-  printer.drawLine();
+  const widths = { total: totalWidth, amount: Math.max(...amounts.map((a) => a.length)) };
 
   printer.bold(true);
-  printer.println('ITEMS');
+  printer.println(
+    `${centerCell('Qty', QTY_W)} ${'Item'.padEnd(totalWidth - QTY_W - 1 - widths.amount - 1, ' ')} ${'Amount'.padStart(widths.amount, ' ')}`
+  );
   printer.bold(false);
+  rule(printer, totalWidth);
 
-  printer.newLine();
-
-  for (const item of tx.items || []) {
-    const quantity = Number(item.quantity) || 0;
-    const price = Number(item.price) || 0;
-    const total = price * quantity;
-
-    // Item name
-    printer.bold(true);
-    printer.println(`${quantity}x ${item.name}`);
-    printer.bold(false);
-
-    // Item price per unit and line total
-    printer.leftRight(`  ${money(price, symbol)} each`, money(total, symbol));
-
-    // ─────────────────────────────────────────
-    // NOTE
-    // ─────────────────────────────────────────
-
-    if (item.note) {
-      printer.println(`  Note: ${item.note}`);
-    }
-
-    // ─────────────────────────────────────────
-    // COMPONENTS
-    // ─────────────────────────────────────────
+  for (const item of items) {
+    tableRow(printer, widths, item.quantity, item.name, lineAmount(item));
 
     for (const comp of item.components || []) {
-      printer.println(`  - ${comp.name} x${comp.quantity}`);
+      tableRow(printer, widths, Number(comp.quantity) * Number(item.quantity), `-> ${comp.name} x${comp.quantity}`, money(0, symbol), 1);
     }
-
-    // ─────────────────────────────────────────
-    // VARIANTS
-    // ─────────────────────────────────────────
-
     for (const v of item.selectedVariants || []) {
-      printer.println(`  - ${v.name}${priceDeltaText(v.priceDelta, symbol)}`);
+      tableRow(printer, widths, '.', v.name, signedMoney(v.priceDelta, symbol), 1);
     }
-
-    // ─────────────────────────────────────────
-    // MODIFIERS
-    // ─────────────────────────────────────────
-
     for (const m of item.selectedModifiers || []) {
-      printer.println(`  + ${m.name}${priceDeltaText(m.priceDelta, symbol)}`);
+      tableRow(printer, widths, '.', `+ ${m.name}`, signedMoney(m.priceDelta, symbol), 1);
     }
-
-    printer.newLine();
   }
 
-  // ─────────────────────────────────────────────
-  // TOTALS
-  // ─────────────────────────────────────────────
+  gap(printer);
+  rule(printer, totalWidth);
 
-  printer.drawLine();
-
-  printer.leftRight('Subtotal', money(tx.subtotal, symbol));
-
-  if (Number(tx.discount) > 0) {
-    printer.leftRight('Discount', `-${money(tx.discount, symbol)}`);
-  }
-
-  if (Number(tx.tax) > 0) {
-    printer.leftRight(settings?.tax || 'Tax', money(tx.tax, symbol));
-  }
-
-  printer.newLine();
-
-  printer.bold(true);
-
-  printer.leftRight('TOTAL', money(tx.total, symbol));
-
-  printer.bold(false);
-
-  printer.newLine();
-
-  // ─────────────────────────────────────────────
-  // PAYMENT
-  // ─────────────────────────────────────────────
-
-  printer.drawLine();
-
-  printer.bold(true);
-  printer.println('PAYMENT');
-  printer.bold(false);
+  // Totals, then payment lines, then change — one continuous block like the UI
+  row('Subtotal', money(tx.subtotal, symbol));
+  if (Number(tx.discount) > 0) row('Discount', `-${money(tx.discount, symbol)}`);
+  if (Number(tx.tax) > 0) row(cap(settings?.tax || 'Tax'), money(tx.tax, symbol));
+  row('TOTAL', money(tx.total, symbol), true);
 
   if (tx.payment_breakdown && tx.payment_breakdown.length > 0) {
-    for (const pb of tx.payment_breakdown) {
-      printer.leftRight(pb.method, money(pb.amount, symbol));
-    }
+    for (const pb of tx.payment_breakdown) row(cap(pb.method), money(pb.amount, symbol));
   } else {
     const paid = tx.paid != null ? Number(tx.paid) : Number(tx.total) + Number(tx.change || 0);
-    printer.leftRight('Paid', money(paid, symbol));
+    row('Paid', money(paid, symbol));
   }
+  row('Change', money(tx.change, symbol));
 
-  printer.leftRight('Change', money(tx.change, symbol));
+  gap(printer);
+  rule(printer, totalWidth);
 
-  // ─────────────────────────────────────────────
-  // FOOTER
-  // ─────────────────────────────────────────────
-
-  printer.newLine();
-
-  printer.drawLine();
-
+  // Footer
   printer.alignCenter();
-
-  printer.bold(true);
-  printer.println('THANK YOU!');
-  printer.bold(false);
-
   const footer = settings?.footer || 'Thank you for your visit!\nHope to serve you again soon.';
-
   for (const line of footer.split('\n')) printer.println(line);
-
-  printer.newLine();
-
-  // ─────────────────────────────────────────────
-  // CUT
-  // ─────────────────────────────────────────────
 
   printer.cut();
 }
 
 export function writeKot(printer, tx) {
-  printer.bold(true);
+  // ── High-visibility Kitchen Token: box-framed, inverted, double width & height ──
   printer.alignCenter();
-  printer.println('KITCHEN ORDER');
+  printer.setTextSize(2, 2);
+  printer.bold(true);
+  // Box width tracks the paper: at double size each char spans 2 columns, so
+  // the frame is floor(width/2) chars per line (58mm → 16, 80mm → 24) and
+  // fills the paper edge to edge. Border glyphs are the same CP437 box family
+  // as RULE_CHAR (0xC9/0xBB/0xC8/0xBC/0xBA), so adjacent segments touch.
+  const kotWidth = typeof printer.getWidth === 'function' ? printer.getWidth() : 32;
+  const boxInner = Math.max(4, Math.floor(kotWidth / 2) - 2);
+  printer.println(`\u250C${RULE_CHAR.repeat(boxInner)}\u2510`);
+  if (typeof printer.invert === 'function') printer.invert(true);
+  printer.println(`\u2502${centerCell('KITCHEN ORDER', boxInner)}\u2502`);
+  if (typeof printer.invert === 'function') printer.invert(false);
+  printer.println(`\u2514${RULE_CHAR.repeat(boxInner)}\u2518`);
+  printer.setTextNormal();
   printer.bold(false);
-  printer.alignLeft();
+
   printer.drawLine();
+
+  // ── Short ORDER # at double size ──
   printer.alignCenter();
   printer.setTextSize(2, 2);
   printer.bold(true);
   printer.println(`ORDER #${orderNumber(tx)}`);
   printer.setTextNormal();
   printer.bold(false);
+
   printer.alignLeft();
   centered(printer, new Date(tx.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   printer.newLine();
   printer.drawLine();
+
+  // ── Items with bold/prominent formatting ──
   for (const item of tx.items || []) {
     printer.bold(true);
     printer.println(`${item.quantity}x ${item.name}`);
@@ -370,9 +360,9 @@ export function writeKot(printer, tx) {
   printer.cut();
 }
 
-export async function printReceiptJob(tx, settings, config, { printKot = false, logoPath = null } = {}) {
+export async function printReceiptJob(tx, settings, config, { printKot = false, logoPath = null, logoBuffer = null } = {}) {
   const startedAt = Date.now();
-  logger.info({ order: tx.ref_number || tx.id, itemCount: tx.items?.length || 0, receipt: config.receipt, printKot, hasLogo: !!logoPath },
+  logger.info({ order: tx.ref_number || tx.id, itemCount: tx.items?.length || 0, receipt: config.receipt, printKot, hasLogo: !!(logoBuffer || logoPath) },
     `${DEBUG_TAG} Receipt print requested`);
   const printer = makePrinter(config.receipt);
   if (!printer) {
@@ -380,7 +370,7 @@ export async function printReceiptJob(tx, settings, config, { printKot = false, 
     return { printed: false, fallback: true, kotPrinted: false };
   }
   try {
-    await writeReceipt(printer, tx, settings, { logoPath });
+    await writeReceipt(printer, tx, settings, { logoPath, logoBuffer });
     logger.debug({ order: tx.ref_number || tx.id }, `${DEBUG_TAG} Receipt ESC/POS content generated`);
     await printer.execute();
   } catch (err) {

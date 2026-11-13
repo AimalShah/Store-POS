@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, screen, shell } from 'electron';
 import pkg from 'electron-updater';
 const { autoUpdater } = pkg;
 import path from 'path';
@@ -12,6 +12,7 @@ import {
   listSystemPrinters,
   autoAssignReceiptPrinterIfEmpty,
 } from './thermal.js';
+import { paperDots, prepareLogo } from './logo.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,9 +119,18 @@ ipcMain.handle('print-receipt', async (_event, payload) => {
   });
   const logoPath =
     uploadsPath && payload.settings?.img ? path.join(uploadsPath, payload.settings.img) : null;
+  let logoBuffer = null;
+  if (logoPath) {
+    try {
+      logoBuffer = prepareLogo(nativeImage, logoPath, { maxWidth: paperDots(config.receipt.width) });
+    } catch (err) {
+      console.warn('[PRINTER-DEBUG-7f3c] Logo preparation failed', err?.message);
+    }
+  }
   return printReceiptJob(payload.tx, payload.settings, config, {
     printKot: !!payload.printKot,
-    logoPath,
+    logoPath: logoBuffer ? null : logoPath,
+    logoBuffer,
   });
 });
 
