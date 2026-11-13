@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, Pencil, Search, Trash2, Utensils, icons, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, FileUp, Pencil, Search, Trash2, Utensils, icons, type LucideIcon } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { api, Category, Product, ProductComponent, getUploadsBase } from '../api/client';
 import { useLocale } from '../i18n/LocaleContext';
 import PhotoPicker from '../components/PhotoPicker';
+import MenuImportDialog from '../components/MenuImportDialog';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -97,6 +98,7 @@ export default function CatalogView({
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [pending, setPending] = useState<{ kind: 'product' | 'bulk' | 'category'; id?: number } | null>(null);
   const uploads = getUploadsBase();
 
@@ -357,6 +359,10 @@ export default function CatalogView({
         </div>
         {canProducts && (
           <div className="flex items-center gap-2 ml-auto">
+            <Button variant="outline" disabled={busy} onClick={() => setImportOpen(true)}>
+              <FileUp className="size-4" />
+              {t('catalog.import')}
+            </Button>
             <Button variant="destructive" disabled={busy || !selected.length} onClick={bulkDelete}>
               {t('catalog.deleteSelected', { count: selected.length })}
             </Button>
@@ -976,6 +982,8 @@ export default function CatalogView({
       )}
 
       {/* Stock Adjustment Dialog */}
+
+      <MenuImportDialog open={importOpen} onOpenChange={setImportOpen} onImported={onChanged} />
 
       <AlertDialog open={!!pending} onOpenChange={(o) => !o && setPending(null)}>
         <AlertDialogContent>

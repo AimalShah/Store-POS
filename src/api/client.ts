@@ -467,6 +467,22 @@ export const api = {
   deleteProduct: (id: number) =>
     request(`/inventory/product/${id}`, { method: 'DELETE' }),
 
+  importProducts: (body: {
+    rows: Record<string, string | number>[];
+    mode: 'skip' | 'update';
+    dryRun?: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      dryRun: boolean;
+      created: number;
+      updated: number;
+      skipped: number;
+      sectionsCreated: number;
+      invalid: number;
+      errors: { line: number; message: string }[];
+    }>('/inventory/products/import', { method: 'POST', body: JSON.stringify(body) }),
+
   deleteProducts: (ids: number[]) =>
     request<{ ok: boolean; deleted: number }>('/inventory/products/bulk-delete', {
       method: 'POST',

@@ -49,6 +49,21 @@ export const translations: Record<Locale, Record<string, string>> = {
     'shell.quickOrder': 'Quick New Order',
     'shell.updatedAgo': 'Live · updated {seconds}s ago',
 
+    // Keyboard shortcuts popup
+    'shell.shortcuts': 'Keyboard shortcuts',
+    'shell.shortcutsDesc': 'Press ? anytime to open this list.',
+    'shell.shortcuts.global': 'Anywhere',
+    'shell.shortcuts.till': 'In the till',
+    'shell.shortcuts.palette': 'Command palette',
+    'shell.shortcuts.newSale': 'New sale — go to the till',
+    'shell.shortcuts.showShortcuts': 'Show this shortcuts list',
+    'shell.shortcuts.pay': 'Open payment',
+    'shell.shortcuts.holds': 'Held orders',
+    'shell.shortcuts.quickCash': 'Quick cash checkout (exact total)',
+    'shell.shortcuts.clearCart': 'Clear cart / reset sale',
+    'shell.shortcuts.focusSearch': 'Focus search / scan',
+    'shell.shortcuts.closePay': 'Close payment',
+
     // Confirmation gate
     'shell.leaveTill': 'Leave the till?',
     'shell.leaveTillDesc':
@@ -405,6 +420,22 @@ export const translations: Record<Locale, Record<string, string>> = {
     'catalog.deleteThisProduct': 'Delete this product?',
     'catalog.deleteSelectedTitle':
       'Delete {count} selected product(s)?',
+    'catalog.import': 'Import CSV',
+    'catalog.importTitle': 'Import menu from CSV',
+    'catalog.importHint':
+      'Columns: name, price, cost, category, hot, sizes. Sizes look like Small:700:250|Large:1100:450 (name:price:cost). Missing sections are created.',
+    'catalog.importTemplate': 'Download template',
+    'catalog.importChoose': 'Choose CSV file',
+    'catalog.importDuplicates': 'If a product name already exists',
+    'catalog.importSkip': 'Skip it',
+    'catalog.importUpdate': 'Update it',
+    'catalog.importPreview':
+      '{created} new, {updated} to update, {skipped} skipped, {sections} new section(s)',
+    'catalog.importInvalid': '{count} row(s) have problems and will be skipped',
+    'catalog.importLine': 'Line {line}: {message}',
+    'catalog.importConfirm': 'Import {count} item(s)',
+    'catalog.importDone': 'Imported: {created} new, {updated} updated, {skipped} skipped.',
+    'catalog.importBadFile': 'Could not read that file. Check it has a header row with a "name" column.',
 
     // Sales
     'sales.h.invoice': 'INVOICE',
@@ -707,6 +738,21 @@ export const translations: Record<Locale, Record<string, string>> = {
     'shell.newSale': 'نئی فروخت',
     'shell.quickOrder': 'فوری نیا آرڈر',
     'shell.updatedAgo': 'لائیو · {seconds} سیکنڈ پہلے اپ ڈیٹ ہوا',
+
+    // Keyboard shortcuts popup
+    'shell.shortcuts': 'کی بورڈ شارٹ کٹس',
+    'shell.shortcutsDesc': 'کسی بھی وقت ؟ دبا کر یہ فہرست کھولیں۔',
+    'shell.shortcuts.global': 'ہر جگہ',
+    'shell.shortcuts.till': 'کاؤنٹر پر',
+    'shell.shortcuts.palette': 'کمانڈ پیلٹ',
+    'shell.shortcuts.newSale': 'نئی فروخت — کاؤنٹر پر جائیں',
+    'shell.shortcuts.showShortcuts': 'یہ فہرست دکھائیں',
+    'shell.shortcuts.pay': 'ادائیگی کھولیں',
+    'shell.shortcuts.holds': 'ہولڈ آرڈرز',
+    'shell.shortcuts.quickCash': 'فوری نقد ادائیگی (پورا ٹوٹل)',
+    'shell.shortcuts.clearCart': 'کارٹ خالی کریں / فروخت ری سیٹ',
+    'shell.shortcuts.focusSearch': 'تلاش / اسکین پر فوکس',
+    'shell.shortcuts.closePay': 'ادائیگی بند کریں',
 
     // Confirmation gate
     'shell.leaveTill': 'کیا کاؤنٹر چھوڑیں؟',
@@ -1062,6 +1108,22 @@ export const translations: Record<Locale, Record<string, string>> = {
     'catalog.deleteThisProduct': 'کیا یہ پروڈکٹ حذف کریں؟',
     'catalog.deleteSelectedTitle':
       'کیا {count} منتخب پروڈکٹس حذف کریں؟',
+    'catalog.import': 'CSV درآمد کریں',
+    'catalog.importTitle': 'CSV سے مینو درآمد کریں',
+    'catalog.importHint':
+      'کالم: name, price, cost, category, hot, sizes۔ سائز اس طرح: Small:700:250|Large:1100:450 (نام:قیمت:لاگت)۔ غائب سیکشن خود بن جائیں گے۔',
+    'catalog.importTemplate': 'ٹیمپلیٹ ڈاؤن لوڈ کریں',
+    'catalog.importChoose': 'CSV فائل منتخب کریں',
+    'catalog.importDuplicates': 'اگر پروڈکٹ کا نام پہلے سے موجود ہو',
+    'catalog.importSkip': 'چھوڑ دیں',
+    'catalog.importUpdate': 'اپ ڈیٹ کریں',
+    'catalog.importPreview':
+      '{created} نئے، {updated} اپ ڈیٹ ہوں گے، {skipped} چھوڑے جائیں گے، {sections} نئے سیکشن',
+    'catalog.importInvalid': '{count} قطاروں میں مسئلہ ہے اور انہیں چھوڑ دیا جائے گا',
+    'catalog.importLine': 'لائن {line}: {message}',
+    'catalog.importConfirm': '{count} آئٹم درآمد کریں',
+    'catalog.importDone': 'درآمد مکمل: {created} نئے، {updated} اپ ڈیٹ، {skipped} چھوڑے گئے۔',
+    'catalog.importBadFile': 'فائل نہیں پڑھی جا سکی۔ یقینی بنائیں کہ پہلی قطار میں "name" کالم ہے۔',
 
     // Sales
     'sales.h.invoice': 'رسید',

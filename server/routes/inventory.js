@@ -9,6 +9,7 @@ import {
   requireManager,
 } from '../auth.js';
 import logger from '../logger.js';
+import { MAX_IMPORT_ROWS, normalizeRows, applyMenuImport } from '../lib/menuImport.js';
 
 function mapProductWithComponents(row, db) {
   if (!row) return null;
@@ -320,6 +321,26 @@ router.delete('/product/:productId', requireManager, asyncHandler(async (req, re
           }
     }
     res.sendStatus(200);
+  }));
+
+  // CSV menu import. Body: { rows: [{ line?, name, price, cost, category, hot, sizes }], mode, dryRun }
+  router.post('/products/import', requireManager, asyncHandler(async (req, res) => {
+    const rawRows = req.body?.rows;
+    if (!Array.isArray(rawRows) || !rawRows.length) {
+      return res.status(400).json({ error: 'No rows to import' });
+    }
+    if (rawRows.length > MAX_IMPORT_ROWS) {
+      return res.status(400).json({ error: `Too many rows (max ${MAX_IMPORT_ROWS})` });
+    }
+    const mode = req.body?.mode === 'update' ? 'update' : 'skip';
+    const { rows, errors } = normalizeRows(rawRows);
+    const counts = applyMenuImport(getDb(), rows, {
+      mode,
+      dryRun: req.body?.dryRun === true,
+      user: req.user || {},
+      audit: auditLog,
+    });
+    res.json({ ok: true, dryRun: req.body?.dryRun === true, ...counts, invalid: errors.length, errors });
   }));
 
   router.post('/products/bulk-delete', requireManager, asyncHandler(async (req, res) => {
