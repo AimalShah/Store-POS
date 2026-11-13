@@ -24,6 +24,7 @@ import {
   ChevronDown,
   Calculator,
   Globe,
+  Keyboard,
 } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
 import { Avatar, AvatarFallback } from '../components/ui/avatar';
@@ -92,6 +93,7 @@ import { api, type Transaction, DrawerSession, type Settings } from '../api/clie
 import { isLowStock } from '../lib/stock';
 import { DateRangePicker, type PickerValue } from '../components/DateRangePicker';
 import { CommandPalette, type PaletteCommand } from '../components/CommandPalette';
+import { KeyboardShortcutsDialog } from '../components/KeyboardShortcutsDialog';
 import { StoreSwitcher, type Outlet } from '../components/StoreSwitcher';
 import CatalogView from '../pages/CatalogView';
 import CustomersView from '../pages/CustomersView';
@@ -252,6 +254,7 @@ export default function AppShell() {
   );
   const [holdCount, setHoldCount] = useState(0);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [date, setDate] = useState<PickerValue>({
     preset: 'today',
     range: buildDateRange('today'),
@@ -378,6 +381,21 @@ export default function AppShell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((o) => !o);
+      }
+      // New Sale from anywhere: F1 or Alt+N jumps straight back to the till.
+      if (e.key === 'F1' || (e.altKey && e.key.toLowerCase() === 'n')) {
+        e.preventDefault();
+        setMode('till');
+      }
+      // "?" toggles the keyboard-shortcuts popup (unless the user is typing).
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = e.target as HTMLElement | null;
+        const typing =
+          el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || !!el?.isContentEditable;
+        if (!typing) {
+          e.preventDefault();
+          setShortcutsOpen((o) => !o);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -747,6 +765,15 @@ export default function AppShell() {
 
           <HeldBell />
 
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label={t('shell.shortcuts')}
+            onClick={() => setShortcutsOpen(true)}
+          >
+            <Keyboard className="size-4" />
+          </Button>
+
           {/* Drawer Status Indicator */}
           {drawerSession && canAccess(role, 'drawer') && (
             <DropdownMenu>
@@ -807,9 +834,16 @@ export default function AppShell() {
 
           <UpdateIndicator />
 
-          <Button size="sm" onClick={() => setMode('till')}>
-            <PlusCircle className="size-4" />
+          <Button
+            size="lg"
+            className="gap-1.5 font-semibold shadow-sm"
+            onClick={() => setMode('till')}
+          >
+            <PlusCircle className="size-5" />
             <span className="hidden sm:inline">{t('shell.newSale')}</span>
+            <kbd className="ml-1 hidden rounded border bg-muted px-1 text-[10px] font-medium text-muted-foreground md:inline">
+              F1
+            </kbd>
           </Button>
 
           <UserMenu />
@@ -853,6 +887,11 @@ export default function AppShell() {
         </main>
 
         <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} commands={commands} />
+        <KeyboardShortcutsDialog
+          open={shortcutsOpen}
+          onOpenChange={setShortcutsOpen}
+          tillMode
+        />
         <Toaster />
 
         <AlertDialog open={confirmOpen} onOpenChange={(o) => !o && setConfirmOpen(false)}>
@@ -941,6 +980,11 @@ export default function AppShell() {
       </SidebarInset>
 
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} commands={commands} />
+      <KeyboardShortcutsDialog
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        tillMode={false}
+      />
       <Toaster />
 
       {/* Close Drawer Dialog */}

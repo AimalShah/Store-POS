@@ -343,6 +343,37 @@ export default function TillView({
   const total = afterOrderDiscount + tax;
   const itemCount = cart.reduce((sum, i) => sum + i.quantity, 0);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Quick cash checkout: opens pay with cash selected and the exact total
+      // pre-filled, so the cashier only confirms.
+      if (e.key === 'F6') {
+        e.preventDefault();
+        if (cart.length && !showPay) {
+          openPay();
+          setAmountInput(total.toFixed(2));
+        }
+      }
+      // Reset the sale — mirrors the Clear button in the cart footer.
+      if (e.key === 'F8') {
+        e.preventDefault();
+        if (cart.length) clearCart();
+      }
+      // "/" focuses the scan/search field (unless the user is already typing).
+      if (e.key === '/' && !showPay) {
+        const el = e.target as HTMLElement | null;
+        const typing =
+          el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || !!el?.isContentEditable;
+        if (!typing) {
+          e.preventDefault();
+          scanRef.current?.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cart, showPay, total]);
+
   // Payment Calculations
   const totalPaid = paymentLines.reduce((sum, line) => sum + line.amount, 0);
   const remainingDue = Math.max(0, total - totalPaid);
