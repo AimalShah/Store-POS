@@ -62,6 +62,7 @@
       "signAndEditExecutable": false
     },
     "nsis": {
+      "artifactName": "Store-POS-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,

@@ -24,7 +24,7 @@ Store POS is a desktop Point-of-Sale application built with Electron, React, and
 
 ### Windows (Packaged Installer)
 1. Download `Store POS Setup 3.0.0.exe` from the latest GitHub Release
-2. Run the installer as **Administrator** (required for auto-updater)
+2. Run Setup under the Windows account that uses Store POS. Windows may request elevation for a machine-wide installation.
 3. Follow the setup wizard:
    - Choose install location (default: `C:\Program Files\Store POS`)
    - Create Desktop shortcut (recommended)
@@ -171,10 +171,27 @@ Set up a scheduled task / cron job:
 ---
 
 ## Auto-Updates
-- Checks GitHub Releases every 4 hours
-- Prompts: "Update available → Download now?" → "Restart now?"
-- Requires internet access
-- **Disable** by blocking `github.com` in firewall if air-gapped
+
+### Release from main
+
+1. Confirm Actions can write repository contents and releases are public. Every push to main is a production release candidate. Manual runs and pull requests only build test artifacts.
+2. After tests pass, the Windows job increments the highest stable project, tag or release version in its temporary checkout. No manual tag or version commit is needed.
+3. The job builds Setup and checks the version, installer checksum and blockmap before uploading a draft. It publishes only if the commit still heads main. Rapid pushes can skip intermediate builds.
+4. Check the latest public release in a signed-out browser. Download latest.yml, the named Setup exe and its matching .blockmap. Confirm the version matches the tag. The release version may differ from package.json in the repository.
+
+### First upgrade
+
+Close sales and back up the entire POS folder inside Electron's userData directory with the app closed. Keep the same Windows user and installation scope. Existing clients can accept the old download and restart prompts once. If the old updater cannot reach the release, run the latest Setup over the existing installation. Do not uninstall or delete client data.
+
+### Normal use and Windows verification
+
+Packaged Windows clients check on launch and every 30 minutes while running. Downloads happen in the background. Finish sales and close the app normally at the end of the shift. Allow Setup to finish before reopening. A forced shutdown may prevent installation. Windows security or administrator prompts may still appear.
+
+On a test PC with sample data, record the installed version, sales, inventory, users, settings, uploads and printer configuration. Test two successive newer releases under a standard Windows account. Confirm each download leaves an active sale uninterrupted, closing installs the update and reopening shows the new executable version with all data intact. Verify receipt printing. Disconnect the internet during a download, confirm local sales still work and reconnect for the next scheduled check.
+
+### Recovery
+
+If a build fails, inspect the Windows job and any incomplete draft before retrying the current main build. For download problems check public release access, free disk space and Windows permissions. A failed check retries on the next interval or launch. For a faulty published release, ship a tested fix as a higher version. If the app cannot start, back up data and run the corrected Setup manually. Check migration compatibility before restoring a backup. Never replace a live database with an older copy without reconciling subsequent sales.
 
 ---
 
