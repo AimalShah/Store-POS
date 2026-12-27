@@ -52,9 +52,9 @@ function lineItemProfit(item: Transaction['items'][number]): number {
 function transactionProfit(t: Transaction): number {
   const items = Array.isArray(t.items) ? t.items : [];
   if (items.length === 0) return Number(t.total || 0) - Number(t.tax || 0);
-  const itemCost = items.reduce((sum, it) => sum + (Number(it.cost) || 0) * (Number(it.quantity) || 0), 0);
-  const netRevenue = Number(t.total || 0) - Number(t.tax || 0);
-  return netRevenue - itemCost;
+  const itemsProfit = items.reduce((sum, it) => sum + lineItemProfit(it), 0);
+  const orderDiscount = Number(t.discount) || 0;
+  return itemsProfit - orderDiscount;
 }
 
 export function computeKpis({ transactions, previous, held, voided, products = [], stockSpent = 0 }: KpiInput): Kpis {
