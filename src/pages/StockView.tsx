@@ -53,6 +53,7 @@ import { DateRangePicker, type PickerValue } from '../components/DateRangePicker
 import { buildDateRange } from '../lib/dateRange';
 import { useLocale } from '../i18n/LocaleContext';
 import { uiLocale, type Locale } from '../i18n/translations';
+import { StockProfitTab } from '../components/StockProfitTab';
 
 const emptyIngredient: { id: string; name: string; unit: Unit; costPerUnit: string } = {
   id: '',
@@ -136,8 +137,10 @@ export default function StockView({
   // Restock tab
   const [restockId, setRestockId] = useState('');
   const [restockQty, setRestockQty] = useState('');
+  const [restockUnitPrice, setRestockUnitPrice] = useState('');
   const [restockNote, setRestockNote] = useState('');
   const [restockPaid, setRestockPaid] = useState('');
+  const [restockPriceManual, setRestockPriceManual] = useState(false);
   const [restocking, setRestocking] = useState(false);
 
   // Manage tab
@@ -461,6 +464,63 @@ export default function StockView({
 
   const restockQtyNum = Number(restockQty) || 0;
   const paidTotal = Number(restockPaid) || 0;
+  const unitPriceNum = Number(restockUnitPrice) || 0;
+
+  const handleSelectRestockItem = (v: string | null) => {
+    const id = v ?? '';
+    setRestockId(id);
+    const item = list.find((i) => i.id === Number(id)) || null;
+    const savedCost = item && item.costPerUnit > 0 ? item.costPerUnit : 0;
+    setRestockUnitPrice(savedCost > 0 ? String(savedCost) : '');
+    setRestockPriceManual(false);
+    if (savedCost > 0 && restockQtyNum > 0) {
+      setRestockPaid((Math.round(restockQtyNum * savedCost * 100) / 100).toFixed(2));
+    } else if (!savedCost) {
+      setRestockPaid('');
+    }
+  };
+
+  const handleRestockQtyChange = (val: string) => {
+    setRestockQty(val);
+    if (!restockPriceManual) {
+      const q = Number(val) || 0;
+      const u = unitPriceNum > 0 ? unitPriceNum : selected?.costPerUnit || 0;
+      if (q > 0 && u > 0) {
+        setRestockPaid((Math.round(q * u * 100) / 100).toFixed(2));
+      } else {
+        setRestockPaid('');
+      }
+    }
+  };
+
+  const handleRestockUnitPriceChange = (val: string) => {
+    setRestockUnitPrice(val);
+    setRestockPriceManual(false);
+    const u = Number(val) || 0;
+    if (restockQtyNum > 0 && u > 0) {
+      setRestockPaid((Math.round(restockQtyNum * u * 100) / 100).toFixed(2));
+    } else if (u === 0) {
+      setRestockPaid('');
+    }
+  };
+
+  const handleRestockPaidChange = (val: string) => {
+    setRestockPaid(val);
+    setRestockPriceManual(true);
+    const p = Number(val) || 0;
+    if (restockQtyNum > 0 && p > 0) {
+      setRestockUnitPrice(String(Math.round((p / restockQtyNum) * 100) / 100));
+    }
+  };
+
+  const resetRestockToAuto = () => {
+    if (!selected || !(selected.costPerUnit > 0)) return;
+    setRestockUnitPrice(String(selected.costPerUnit));
+    setRestockPriceManual(false);
+    if (restockQtyNum > 0) {
+      setRestockPaid((Math.round(restockQtyNum * selected.costPerUnit * 100) / 100).toFixed(2));
+    }
+  };
 
   const restock = async () => {
     if (!selected || !Number(restockQty) || !paidTotal) return;
@@ -482,6 +542,8 @@ export default function StockView({
       );
       setRestockQty('');
       setRestockPaid('');
+      setRestockUnitPrice(selected.costPerUnit > 0 ? String(selected.costPerUnit) : '');
+      setRestockPriceManual(false);
       setRestockNote('');
       await load();
     } catch (err) {
@@ -1080,6 +1142,9 @@ export default function StockView({
           <TabsTrigger value="report" className="flex-none px-1 pb-2.5 pt-2 data-active:after:bg-primary">
             {t('stock.report')}
           </TabsTrigger>
+          <TabsTrigger value="profit" className="flex-none px-1 pb-2.5 pt-2 data-active:after:bg-primary">
+            Profit &amp; Valuation
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="restock" className="mt-4">
@@ -1091,10 +1156,10 @@ export default function StockView({
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="grid gap-2">
                   <Label htmlFor="restock-ingredient">{t('stock.item')}</Label>
-                  <Select value={restockId} onValueChange={(v) => setRestockId(v ?? '')}>
+                  <Select value={restockId} onValueChange={handleSelectRestockItem}>
                     <SelectTrigger id="restock-ingredient" className="w-full">
                       <SelectValue placeholder={t('stock.pickItem')} />
                     </SelectTrigger>
@@ -1115,23 +1180,59 @@ export default function StockView({
                     step="0.01"
                     min={0}
                     value={restockQty}
-                    onChange={(e) => setRestockQty(e.target.value)}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => handleRestockQtyChange(e.target.value)}
                     placeholder="0"
                   />
                 </div>
                 <div className="grid gap-2">
-                  <Label htmlFor="restock-paid">{t('stock.totalPrice', { symbol })}</Label>
+                  <Label htmlFor="restock-unit-price">
+                    Price per unit ({symbol}{selected ? `/${selected.unit}` : ''})
+                  </Label>
+                  <Input
+                    id="restock-unit-price"
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={restockUnitPrice}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => handleRestockUnitPriceChange(e.target.value)}
+                    placeholder="0.00"
+                  />
+                  {selected && selected.costPerUnit > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Saved: {symbol}{selected.costPerUnit.toFixed(2)}/{selected.unit}
+                    </p>
+                  )}
+                </div>
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="restock-paid">{t('stock.totalPrice', { symbol })}</Label>
+                    {restockPriceManual && selected && selected.costPerUnit > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 px-1.5 text-xs"
+                        onClick={resetRestockToAuto}
+                      >
+                        Reset auto
+                      </Button>
+                    )}
+                  </div>
                   <Input
                     id="restock-paid"
                     type="number"
                     step="0.01"
                     min={0}
                     value={restockPaid}
-                    onChange={(e) => setRestockPaid(e.target.value)}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => handleRestockPaidChange(e.target.value)}
                     placeholder={t('stock.totalPriceLabel')}
                   />
                   {restockQtyNum > 0 && paidTotal > 0 && (
                     <p className="text-xs text-muted-foreground">
+                      {restockPriceManual ? 'Custom total · ' : 'Auto-calculated · '}
                       {t('stock.perUnit', { amount: `${symbol}${(paidTotal / restockQtyNum).toFixed(2)}` })}
                     </p>
                   )}
@@ -1373,6 +1474,10 @@ export default function StockView({
               />
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="profit" className="mt-4">
+          <StockProfitTab symbol={symbol} />
         </TabsContent>
       </Tabs>
 

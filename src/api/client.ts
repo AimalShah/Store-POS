@@ -437,6 +437,37 @@ export const api = {
     }>(`/stock/summary${q.toString() ? `?${q.toString()}` : ''}`);
   },
 
+  getStockProfitReport: (params?: { start?: string; end?: string; groupBy?: 'day' | 'week' | 'month' }) => {
+    const q = new URLSearchParams();
+    if (params?.start) q.append('start', params.start);
+    if (params?.end) q.append('end', params.end);
+    if (params?.groupBy) q.append('groupBy', params.groupBy);
+    return request<{
+      groupBy: 'day' | 'week' | 'month';
+      summary: {
+        stockCost: number;
+        wastageCost: number;
+        salesRevenue: number;
+        grossProfit?: number;
+        profit: number;
+        marginPercent: number;
+        stockWorth: number;
+      };
+      periods: Array<{
+        period: string;
+        label: string;
+        stockCost: number;
+        wastageCost: number;
+        salesRevenue: number;
+        grossProfit?: number;
+        profit: number;
+        marginPercent: number;
+        saleCount: number;
+        restockCount: number;
+      }>;
+    }>(`/stock/profit-report${q.toString() ? `?${q.toString()}` : ''}`);
+  },
+
   getStockEntries: (params?: { ingredientId?: number; type?: string; startDate?: string; endDate?: string }) => {
     const q = new URLSearchParams();
     if (params?.ingredientId) q.append('ingredientId', String(params.ingredientId));

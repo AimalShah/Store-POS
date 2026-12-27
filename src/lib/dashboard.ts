@@ -25,6 +25,7 @@ export type KpiInput = {
   held: Transaction[];
   voided: Transaction[];
   products?: Product[];
+  stockSpent?: number;
 };
 
 function pctChange(current: number, previous: number): number {
@@ -36,10 +37,27 @@ function lineItemProfit(item: Transaction['items'][number]): number {
   const price = Number(item.price) || 0;
   const cost = Number(item.cost) || 0;
   const qty = Number(item.quantity) || 0;
-  return (price - cost) * qty;
+  const gross = price * qty;
+  const discVal = Number((item as { discountValue?: number }).discountValue) || 0;
+  const discType = (item as { discountType?: string }).discountType;
+  const net =
+    discVal > 0
+      ? discType === 'percent'
+        ? Math.max(0, gross * (1 - discVal / 100))
+        : Math.max(0, gross - discVal)
+      : gross;
+  return net - cost * qty;
 }
 
-export function computeKpis({ transactions, previous, held, voided, products = [] }: KpiInput): Kpis {
+function transactionProfit(t: Transaction): number {
+  const items = Array.isArray(t.items) ? t.items : [];
+  if (items.length === 0) return Number(t.total || 0) - Number(t.tax || 0);
+  const itemCost = items.reduce((sum, it) => sum + (Number(it.cost) || 0) * (Number(it.quantity) || 0), 0);
+  const netRevenue = Number(t.total || 0) - Number(t.tax || 0);
+  return netRevenue - itemCost;
+}
+
+export function computeKpis({ transactions, previous, held, voided, products = [], stockSpent = 0 }: KpiInput): Kpis {
   const sales = transactions.reduce((sum, t) => sum + Number(t.total || 0), 0);
   const prevSales = previous.reduce((sum, t) => sum + Number(t.total || 0), 0);
 
@@ -49,10 +67,16 @@ export function computeKpis({ transactions, previous, held, voided, products = [
   const aov = orders ? sales / orders : 0;
   const prevAov = prevOrders ? prevSales / prevOrders : 0;
 
-  const profit = transactions.reduce(
-    (sum, t) => sum + t.items.reduce((is, it) => is + lineItemProfit(it), 0),
+  const totalItemCost = transactions.reduce(
+    (sum, t) =>
+      sum +
+      (Array.isArray(t.items)
+        ? t.items.reduce((cs, it) => cs + (Number(it.cost) || 0) * (Number(it.quantity) || 0), 0)
+        : 0),
     0
   );
+  const rawProfit = transactions.reduce((sum, t) => sum + transactionProfit(t), 0);
+  const profit = totalItemCost === 0 && stockSpent > 0 ? sales - stockSpent : rawProfit;
   const marginPct = sales ? (profit / sales) * 100 : 0;
 
   const heldOrders = held.length;
@@ -102,7 +126,7 @@ export function buildTrendSeries(transactions: Transaction[], range: DateRange):
       const h = new Date(t.date).getHours();
       totalBuckets[h] += Number(t.total || 0);
       orderBuckets[h] += 1;
-      profitBuckets[h] += t.items.reduce((s, it) => s + lineItemProfit(it), 0);
+      profitBuckets[h] += transactionProfit(t);
     }
     // We need a separate pass for voided transactions, but we don't have them here.
     // The voided amounts will be passed separately from the dashboard view.
@@ -122,7 +146,7 @@ export function buildTrendSeries(transactions: Transaction[], range: DateRange):
     const cur = sums.get(key) ?? { total: 0, orders: 0, profit: 0 };
     cur.total += Number(t.total || 0);
     cur.orders += 1;
-    cur.profit += t.items.reduce((s, it) => s + lineItemProfit(it), 0);
+    cur.profit += transactionProfit(t);
     sums.set(key, cur);
   }
 

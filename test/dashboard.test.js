@@ -104,6 +104,30 @@ describe('computeKpis', () => {
     expect(k.heldOrders).toBe(1);
   });
 
+  test('subtracts order-level discounts and falls back to stockSpent when item cost is 0', () => {
+    const discounted = [
+      tx({ total: 800, discount: 200, tax: 0, items: [{ price: 500, cost: 200, quantity: 2 }] }),
+    ];
+    const k1 = computeKpis({ transactions: discounted, previous: [], held: [], voided: [], products: [] });
+    // netRevenue 800 - cost 400 = 400 (NOT 600!)
+    expect(k1.profit).toBe(400);
+    expect(k1.marginPct).toBeCloseTo(50, 5);
+
+    const noItemCost = [
+      tx({ total: 5000, tax: 0, items: [{ price: 1000, cost: 0, quantity: 5 }] }),
+    ];
+    const k2 = computeKpis({
+      transactions: noItemCost,
+      previous: [],
+      held: [],
+      voided: [],
+      products: [],
+      stockSpent: 2000,
+    });
+    expect(k2.profit).toBe(3000);
+    expect(k2.marginPct).toBeCloseTo(60, 5);
+  });
+
   test('counts voided orders and calculates void rate', () => {
     const transactions = [tx({ total: 100 }), tx({ total: 200 })];
     const voided = [tx({ total: 50 }), tx({ total: 75 })];

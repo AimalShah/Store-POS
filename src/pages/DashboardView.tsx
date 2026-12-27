@@ -59,6 +59,7 @@ import {
 import { getPosBridge, isElectronBridge } from '../bridge';
 import { Sparkline } from '@/components/Sparkline';
 import { LiveOrderQueue } from '@/components/LiveOrderQueue';
+import { StockProfitTab } from '@/components/StockProfitTab';
 import {
   Table,
   TableBody,
@@ -244,7 +245,9 @@ export default function DashboardView({
         api
           .getByDate({ start: activeRange.start, end: activeRange.end, user: 0, till: 0, status: 2 })
           .catch(() => [] as Transaction[]),
-        Promise.resolve(null),
+        isManagerOrAdmin
+          ? api.getStockSummary({ start: activeRange.start, end: activeRange.end }).catch(() => null)
+          : Promise.resolve(null),
         api.getProducts().catch(() => [] as Product[]),
         // Drawer summary for Manager/Admin only
         isManagerOrAdmin
@@ -257,7 +260,14 @@ export default function DashboardView({
           ? api.getDrawerSessions({ status: 'open', till: settings?.till }).catch(() => [] as DrawerSession[])
           : Promise.resolve([] as DrawerSession[]),
       ]);
-      const kpis = computeKpis({ transactions: current, previous: prevTx, held, voided: voidedTx, products });
+      const kpis = computeKpis({
+        transactions: current,
+        previous: prevTx,
+        held,
+        voided: voidedTx,
+        products,
+        stockSpent: stock?.spentTotal ?? 0,
+      });
       const trend = mergeVoidedIntoTrend(buildTrendSeries(current, activeRange), voidedTx, activeRange);
       const prevTrend = buildTrendSeries(prevTx, prev);
       const categorySlices = buildCategoryBreakdown(current, categories);
@@ -850,6 +860,16 @@ export default function DashboardView({
           <LiveOrderQueue symbol={symbol} onResume={() => onQuickSale?.()} />
         </div>
       </section>
+
+      {/* Profit & Stock Valuation (Manager / Admin) */}
+      {isManagerOrAdmin && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+            Profit &amp; Stock Valuation
+          </h2>
+          <StockProfitTab symbol={symbol} />
+        </section>
+      )}
     </div>
   );
 }

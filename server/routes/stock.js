@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getDb, auditLog } from '../db.js';
 import { asyncHandler, requireManager } from '../auth.js';
+import { loadSales } from '../lib/sales.js';
 
 const router = Router();
 
@@ -219,6 +220,161 @@ router.get('/summary', requireManager, asyncHandler(async (req, res) => {
     changesToday: Number(changesToday?.n) || 0,
     stockWorth: Math.round(stockWorth * 100) / 100,
     spentTotal: Math.round((Number(spent?.spent) || 0) * 100) / 100,
+  });
+}));
+
+// Profit & valuation overview: stock purchases (cost) vs sales revenue by day/week/month.
+router.get('/profit-report', requireManager, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const groupBy = ['day', 'week', 'month'].includes(req.query.groupBy) ? req.query.groupBy : 'week';
+  const start = req.query.start ? new Date(String(req.query.start)) : null;
+  const end = req.query.end ? new Date(String(req.query.end)) : null;
+  const validStart = start && !Number.isNaN(start.getTime()) ? start : null;
+  const validEnd = end && !Number.isNaN(end.getTime()) ? end : null;
+
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+  function bucketInfo(iso) {
+    const d = new Date(iso);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    if (groupBy === 'day') {
+      return {
+        key: `${yyyy}-${mm}-${dd}`,
+        label: d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
+      };
+    }
+    if (groupBy === 'month') {
+      return {
+        key: `${yyyy}-${mm}`,
+        label: d.toLocaleDateString('en-US', { year: 'numeric', month: 'long' }),
+      };
+    }
+    // Week starting Monday
+    const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const offset = (monday.getDay() + 6) % 7;
+    monday.setDate(monday.getDate() - offset);
+    const wy = monday.getFullYear();
+    const wm = String(monday.getMonth() + 1).padStart(2, '0');
+    const wd = String(monday.getDate()).padStart(2, '0');
+    return {
+      key: `${wy}-${wm}-${wd}`,
+      label: `Week of ${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`,
+    };
+  }
+
+  const buckets = new Map();
+  const getBucket = (iso) => {
+    const { key, label } = bucketInfo(iso);
+    let b = buckets.get(key);
+    if (!b) {
+      b = {
+        period: key,
+        label,
+        stockCost: 0,
+        wastageCost: 0,
+        salesRevenue: 0,
+        saleCount: 0,
+        restockCount: 0,
+      };
+      buckets.set(key, b);
+    }
+    return b;
+  };
+
+  // Stock entries (restock cost & wastage cost)
+  let entrySql = `
+    SELECT e.type, e.quantity, e.unit_cost, e.created_at, i.cost_per_unit
+    FROM stock_entries e
+    JOIN ingredients i ON i.id = e.ingredient_id
+    WHERE e.type IN ('restock', 'wastage')
+  `;
+  const entryParams = [];
+  if (validStart) {
+    entrySql += ' AND e.created_at >= ?';
+    entryParams.push(validStart.toISOString());
+  }
+  if (validEnd) {
+    entrySql += ' AND e.created_at <= ?';
+    entryParams.push(validEnd.toISOString());
+  }
+  const entries = db.prepare(entrySql).all(...entryParams);
+
+  let totalStockCost = 0;
+  let totalWastageCost = 0;
+  for (const e of entries) {
+    const b = getBucket(e.created_at);
+    const qty = Number(e.quantity) || 0;
+    const unitCost = Number(e.unit_cost) > 0 ? Number(e.unit_cost) : Number(e.cost_per_unit) || 0;
+    const cost = qty * unitCost;
+    if (e.type === 'restock') {
+      b.stockCost += cost;
+      b.restockCount += 1;
+      totalStockCost += cost;
+    } else if (e.type === 'wastage') {
+      b.wastageCost += cost;
+      totalWastageCost += cost;
+    }
+  }
+
+  // Sales revenue (net of refunds/voids, reusing shared loadSales)
+  const sales = loadSales({ start: validStart || undefined, end: validEnd || undefined });
+  let totalSalesRevenue = 0;
+  for (const row of sales) {
+    const b = getBucket(row.date || row.occurred);
+    const rev = Number(row.total) || 0;
+    b.salesRevenue += rev;
+    b.saleCount += Number(row.direction) || 1;
+    totalSalesRevenue += rev;
+  }
+
+  // Current on-hand stock worth
+  const balRows = db.prepare(`${BALANCE_SELECT} GROUP BY i.id`).all();
+  let stockWorth = 0;
+  for (const r of balRows) {
+    stockWorth += (Number(r.balance) || 0) * (Number(r.cost_per_unit) || 0);
+  }
+
+  const periods = [...buckets.values()]
+    .sort((a, b) => b.period.localeCompare(a.period))
+    .map((b) => {
+      const stockCost = round2(b.stockCost);
+      const wastageCost = round2(b.wastageCost);
+      const salesRevenue = round2(b.salesRevenue);
+      const grossProfit = round2(salesRevenue - stockCost);
+      const profit = round2(salesRevenue - stockCost - wastageCost);
+      const marginPercent = salesRevenue > 0 ? round2((profit / salesRevenue) * 100) : 0;
+      return {
+        ...b,
+        stockCost,
+        wastageCost,
+        salesRevenue,
+        grossProfit,
+        profit,
+        marginPercent,
+      };
+    });
+
+  const stockCost = round2(totalStockCost);
+  const wastageCost = round2(totalWastageCost);
+  const salesRevenue = round2(totalSalesRevenue);
+  const grossProfit = round2(salesRevenue - stockCost);
+  const profit = round2(salesRevenue - stockCost - wastageCost);
+  const marginPercent = salesRevenue > 0 ? round2((profit / salesRevenue) * 100) : 0;
+
+  res.json({
+    groupBy,
+    summary: {
+      stockCost,
+      wastageCost,
+      salesRevenue,
+      grossProfit,
+      profit,
+      marginPercent,
+      stockWorth: round2(stockWorth),
+    },
+    periods,
   });
 }));
 
