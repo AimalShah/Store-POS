@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, screen, shell } from 'electron';
+import { setupUpdater } from './updater.js';
 import pkg from 'electron-updater';
 const { autoUpdater } = pkg;
 import path from 'path';
@@ -221,101 +222,6 @@ ipcMain.on('app-reload', () => {
 // ---------------------------------------------------------------------------
 // Auto-updater (electron-updater, GitHub Releases provider)
 // ---------------------------------------------------------------------------
-const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
-
-let updateState = {
-  status: 'idle', // idle | checking | available | downloading | downloaded | error
-  version: null,
-  error: null,
-};
-
-function emitUpdateState() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('updater:state', updateState);
-  }
-}
-
-function setUpdateState(patch) {
-  updateState = { ...updateState, ...patch };
-  emitUpdateState();
-}
-
-function setupAutoUpdater() {
-  if (isDev) return; // auto-updates only run in packaged builds
-
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.logger = null;
-
-  autoUpdater.on('checking-for-update', () => setUpdateState({ status: 'checking', error: null }));
-  autoUpdater.on('update-available', (info) => {
-    setUpdateState({ status: 'available', version: info.version, error: null });
-    dialog
-      .showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Update available',
-        message: `Version ${info.version} is available.`,
-        detail: 'A new version of Store POS is ready. Download it now?',
-        buttons: ['Update now', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then(({ response }) => {
-        if (response === 0) autoUpdater.downloadUpdate();
-      });
-  });
-  autoUpdater.on('update-not-available', () => setUpdateState({ status: 'idle', error: null }));
-  autoUpdater.on('download-progress', () => setUpdateState({ status: 'downloading' }));
-  autoUpdater.on('update-downloaded', (info) => {
-    setUpdateState({ status: 'downloaded', version: info.version });
-    dialog
-      .showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Update ready',
-        message: 'Update downloaded. Restart now to apply?',
-        buttons: ['Restart now', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then(({ response }) => {
-        if (response === 0) autoUpdater.quitAndInstall();
-      });
-  });
-  autoUpdater.on('error', (err) => setUpdateState({ status: 'error', error: err.message }));
-
-  autoUpdater.checkForUpdates().catch((err) => {
-    setUpdateState({ status: 'error', error: err.message });
-  });
-  setInterval(() => {
-    autoUpdater.checkForUpdates().catch(() => {});
-  }, UPDATE_CHECK_INTERVAL_MS);
-}
-
-ipcMain.handle('updater:get-state', () => updateState);
-ipcMain.handle('updater:check-now', async () => {
-  if (isDev) return { status: 'idle', dev: true };
-  try {
-    await autoUpdater.checkForUpdates();
-  } catch (err) {
-    setUpdateState({ status: 'error', error: err.message });
-  }
-  return updateState;
-});
-ipcMain.handle('updater:download', async () => {
-  if (isDev) return { ok: false, dev: true };
-  try {
-    await autoUpdater.downloadUpdate();
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
-});
-ipcMain.handle('updater:restart', () => {
-  if (isDev) return { ok: false, dev: true };
-  autoUpdater.quitAndInstall();
-  return { ok: true };
-});
-
 app.whenReady().then(async () => {
   const paths = getUserDataPaths();
   ensureDirs(paths);
@@ -328,7 +234,11 @@ app.whenReady().then(async () => {
   }
 
   createWindow();
-  setupAutoUpdater();
+  setupUpdater(autoUpdater, ipcMain, !isDev && process.platform === 'win32', (state) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('updater:state', state);
+    }
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -337,19 +247,18 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('window-all-closed', async () => {
-  if (stopServer) {
-    await stopServer();
-    stopServer = null;
-  }
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', async () => {
-  if (stopServer) {
-    await stopServer();
+let closing = false;
+app.on('before-quit', (event) => {
+  if (!stopServer) return;
+  event.preventDefault();
+  if (closing) return;
+  closing = true;
+  stopServer().finally(() => {
     stopServer = null;
-  }
+    app.quit();
+  });
 });

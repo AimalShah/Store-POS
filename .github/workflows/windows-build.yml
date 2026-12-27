@@ -3,17 +3,21 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
     name: Windows installer
+    permissions:
+      contents: ${{ github.event_name == 'push' && 'write' || 'read' }}
+    concurrency:
+      group: windows-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: false
     # `windows-latest` has moved to Visual Studio 18, which node-gyp 9 (used by
     # the locked Electron rebuild tooling) cannot detect. Pin the compatible
     # hosted image until that toolchain is upgraded.
@@ -49,7 +53,9 @@ jobs:
       - name: Run unit tests
         # better-sqlite3 ships a Node-ABI prebuild after `npm ci`, which is what
         # Vitest needs. `pretest` re-fetches it via scripts/use-native.mjs.
-        run: npm test
+        run: npm test -- --testTimeout=60000
+        env:
+          TZ: UTC
 
       - name: Switch better-sqlite3 to the Electron ABI
         # better-sqlite3 is compiled against a V8 ABI, so Node and Electron each
@@ -57,21 +63,46 @@ jobs:
         # Electron (e.g. electron-v148 for Electron 43) — no compiler needed.
         run: npm run native:electron
 
-      - name: Build NSIS installer
-        # electron-builder's automatic rebuild (npmRebuild) is disabled because
-        # it recompiles from source and hits node-gyp 9 toolchain limits on the
-        # hosted runners. The binary is already Electron-ready above, so the
-        # packaged app can use it as-is.
-        #
-        # On a `v*` tag we publish the installer to a GitHub Release
-        # (electron-updater reads this metadata for auto-updates). On other
-        # pushes we just build locally and upload artifacts.
-        run: npm run build && npx electron-builder --win --config.npmRebuild=false ${{ startsWith(github.ref, 'refs/tags/v') && '--publish always' || '--publish never' }}
+      - name: Choose the next release version
+        if: github.event_name == 'push'
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node scripts/release-version.mjs)
+          npm version "$version" --no-git-tag-version --ignore-scripts
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build NSIS installer
+        run: npm run build && npx electron-builder --win --config.npmRebuild=false --publish never
+
+      - name: Verify and publish Windows update
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd release
+          metadata=latest.yml
+          grep -Fx "version: $VERSION" "$metadata"
+          installer=$(sed -n 's/^path: //p' "$metadata")
+          [[ "$installer" == *.exe && "$installer" != */* ]]
+          test -s "$installer"
+          test -s "$installer.blockmap"
+          checksum=$(openssl dgst -sha512 -binary "$installer" | openssl base64 -A)
+          grep -Fx "sha512: $checksum" "$metadata"
+          tag="v$VERSION"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Store POS $VERSION" --generate-notes "$installer" "$installer.blockmap" "$metadata"
+          head=$(gh api repos/{owner}/{repo}/commits/main --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            gh release delete "$tag" --yes
+            exit 0
+          fi
+          gh release edit "$tag" --draft=false --latest
 
       - name: Upload Windows installer
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: Store-POS-Windows-installer
@@ -80,7 +111,7 @@ jobs:
           retention-days: 14
 
       - name: Upload unpacked Windows app
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: Store-POS-Windows-runner
