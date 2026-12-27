@@ -50,7 +50,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import { Skeleton } from '../components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
-import { printReportPdf } from '../lib/printing';
+import { printReceipt, printReportPdf } from '../lib/printing';
 import { buildInvoicePdf, buildSalesReportPdf } from '../lib/reportPdf';
 import { buildCsv, buildWorkbook, downloadFile, downloadCsv, salesRows } from '../lib/export';
 import { getPosBridge, isElectronBridge } from '../bridge';
@@ -446,14 +446,16 @@ export default function SalesView({
                       variant="outline"
                       size="icon"
                       className="size-8 rounded-md"
-                      aria-label={t('sales.printInvoice')}
-                      onClick={() => printReportPdf(buildInvoicePdf({ settings, tx: r }))}
+                      aria-label={t('sales.printReceipt')}
+                      onClick={() => {
+                        void printReceipt(r, settings, false);
+                      }}
                     >
                       <Printer className="size-3.5 text-muted-foreground" />
                     </Button>
                   }
                 />
-                <TooltipContent>{t('sales.printInvoice')}</TooltipContent>
+                <TooltipContent>{t('sales.printReceipt')}</TooltipContent>
               </Tooltip>
 
               <DropdownMenu>
@@ -473,8 +475,11 @@ export default function SalesView({
                   <DropdownMenuItem onClick={() => setInvoice(r)}>
                     <Eye className="size-4 mr-2" /> {t('sales.viewDetails')}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => printReportPdf(buildInvoicePdf({ settings, tx: r }))}>
+                  <DropdownMenuItem onClick={() => { void printReceipt(r, settings, false); }}>
                     <Printer className="size-4 mr-2" /> {t('sales.printReceipt')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => printReportPdf(buildInvoicePdf({ settings, tx: r }))}>
+                    <FileText className="size-4 mr-2" /> Print PDF invoice
                   </DropdownMenuItem>
                   {r.status === 1 && (
                     <DropdownMenuItem

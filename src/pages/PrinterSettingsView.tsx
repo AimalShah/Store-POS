@@ -11,7 +11,7 @@ import {
 import { toast } from 'sonner';
 import { api, PrinterSettings } from '../api/client';
 import type { DetectedPrinter } from '../vite-env';
-import { getPosBridge } from '../bridge';
+import { getPosBridge, isElectronBridge } from '../bridge';
 import { Checkbox } from '../components/ui/checkbox';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
@@ -123,8 +123,38 @@ export default function PrinterSettingsView() {
     setError(null);
     setSaved(null);
     try {
-      const res = await api.testPrinter();
-      setSaved(`Test print sent: ${res.message}`);
+      await api.savePrinterSettings(printer);
+      if (isElectronBridge()) {
+        const res = await getPosBridge().printReceipt({
+          tx: {
+            ref_number: 'TEST-PRINT',
+            date: new Date().toISOString(),
+            user: 'Printer Test',
+            customer_name: 'Walk-in Customer',
+            fulfillment: 'takeaway',
+            status: 1,
+            subtotal: 100,
+            discount: 0,
+            tax: 0,
+            total: 100,
+            paid: 100,
+            change: 0,
+            payment_type: 1,
+            payment_breakdown: [{ method: 'cash', amount: 100, tendered: 100 }],
+            items: [{ name: 'Thermal Test Item', quantity: 1, price: 100 }],
+          },
+          settings: { store: 'Store POS', footer: 'Thermal printer test OK!' },
+          printKot: false,
+        });
+        if (res.printed) {
+          setSaved('Thermal test print sent to printer.');
+        } else {
+          setError(res.reason || 'Thermal printer did not respond. Check USB or network settings.');
+        }
+      } else {
+        const res = await api.testPrinter();
+        setSaved(`Test print sent: ${res.message}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Test print failed');
     } finally {
