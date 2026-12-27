@@ -198,8 +198,8 @@ export default function TillView({
 
   // Cash drawer state for the till banner
   const [drawerSession, setDrawerSession] = useState<DrawerSession | null>(null);
-  const [closeDrawerOpen, setCloseDrawerOpen] = useState(false);
-  const [countedCash, setCountedCash] = useState('');
+  const paymentKey = useRef('');
+  const submitting = useRef(false);
   const [drawerWarningDismissed, setDrawerWarningDismissed] = useState(false);
   const [openDrawerDialog, setOpenDrawerDialog] = useState(false);
   const [floatAmount, setFloatAmount] = useState('');
@@ -265,25 +265,6 @@ export default function TillView({
     return () => clearInterval(id);
   }, [loadDrawerSession]);
 
-  const confirmCloseDrawer = async () => {
-    if (!drawerSession) return;
-    const cash = parseFloat(countedCash);
-    if (isNaN(cash) || cash < 0) {
-      toast.error(t('till.countError'));
-      return;
-    }
-    try {
-      await api.closeDrawerSession(drawerSession.id, { countedCash: cash });
-      setDrawerSession(null);
-      setCloseDrawerOpen(false);
-      setCountedCash('');
-      setDrawerWarningDismissed(false);
-      toast.success(t('till.drawerClosedForDay'));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('till.couldNotCloseDrawer'));
-    }
-  };
-
   const handleOpenDrawer = async () => {
     const float = parseFloat(floatAmount) || 0;
     if (float < 0) return;
@@ -340,7 +321,7 @@ export default function TillView({
   const lineSubtotal = cart.reduce((sum, item) => sum + getLineTotal(item), 0);
   const afterOrderDiscount = Math.max(0, lineSubtotal - (Number(discount) || 0));
   const tax = afterOrderDiscount * (taxRate / 100);
-  const total = afterOrderDiscount + tax;
+  const total = Math.round((afterOrderDiscount + tax + Number.EPSILON) * 100) / 100;
   const itemCount = cart.reduce((sum, i) => sum + i.quantity, 0);
 
   useEffect(() => {
@@ -543,6 +524,7 @@ export default function TillView({
     setPaymentLines([]);
     setSelectedMethod('cash');
     setAmountInput('');
+    paymentKey.current = crypto.randomUUID();
     setShowPay(true);
   };
 
@@ -621,6 +603,7 @@ export default function TillView({
   };
 
   const addPaymentLine = () => {
+    if (remainingDue<=0) return;
     const val = parseFloat(amountInput) || remainingDue;
     if (val <= 0) return;
 
@@ -678,7 +661,7 @@ export default function TillView({
       status,
       user_id: user?._id || 0,
       user: user?.fullname || '',
-      till: apiInfo?.till || settings?.till || 1,
+      till: settings?.till || apiInfo?.till || 1,
       discount: Number(discount) || 0,
       subtotal: lineSubtotal,
       tax,
@@ -713,6 +696,7 @@ export default function TillView({
   };
 
   const completeSale = async () => {
+    if (submitting.current) return;
     let currentLines = [...paymentLines];
     if (currentLines.length === 0) {
       const val = parseFloat(amountInput) || total;
@@ -741,6 +725,7 @@ export default function TillView({
     }, 0);
 
     const body = {
+      requestId: paymentKey.current,
       ref_number: '',
       customer: customerId,
       customer_name:
@@ -748,7 +733,7 @@ export default function TillView({
       status: 1,
       user_id: user?._id || 0,
       user: user?.fullname || '',
-      till: apiInfo?.till || settings?.till || 1,
+      till: settings?.till || apiInfo?.till || 1,
       discount: Number(discount) || 0,
       subtotal: lineSubtotal,
       tax,
@@ -765,9 +750,11 @@ export default function TillView({
       delivery_address: deliveryAddress,
     };
 
+    submitting.current=true;
     try {
       let savedId = 0;
       let savedRef = '';
+      let savedDate = body.date;
       if (activeHoldId) {
         const res = await api.updateTransaction({
           ...body,
@@ -776,16 +763,19 @@ export default function TillView({
         });
         savedId = activeHoldId;
         savedRef = res.ref_number;
+        savedDate = res.date;
       } else {
         const res = await api.createTransaction(body);
         savedId = res.id;
         savedRef = res.ref_number;
+        savedDate = res.date;
       }
       const savedTx = {
         ...body,
         _id: savedId,
         id: savedId,
         ref_number: savedRef,
+        date: savedDate,
       };
       setInvoice(savedTx);
       setShowInvoice(true);
@@ -808,6 +798,8 @@ export default function TillView({
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('till.saleCompletionFailed'));
+    } finally {
+      submitting.current=false;
     }
   };
 
@@ -845,7 +837,7 @@ export default function TillView({
 
   const discardHold = async (id: number) => {
     try {
-      await api.deleteTransaction(id);
+      await api.discardHeldOrder(id);
       await refreshHolds();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('till.couldNotDiscard'));
@@ -1303,39 +1295,6 @@ export default function TillView({
         </CardFooter>
       </Card>
       </div>
-
-      {/* Close Drawer Dialog */}
-      <Dialog open={closeDrawerOpen} onOpenChange={setCloseDrawerOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('drawer.endDay')}</DialogTitle>
-            <DialogDescription>
-              {t('drawer.endDayDesc')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="till-counted-cash">{t('drawer.counted', { symbol })}</Label>
-            <Input
-              id="till-counted-cash"
-              type="number"
-              step="0.01"
-              min={0}
-              value={countedCash}
-              onChange={(e) => setCountedCash(e.target.value)}
-              placeholder="0.00"
-              autoFocus
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCloseDrawerOpen(false)}>
-              {t('drawer.notNow')}
-            </Button>
-            <Button onClick={confirmCloseDrawer} disabled={!countedCash.trim()}>
-              {t('shell.closeDrawer')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Open Drawer Dialog */}
       <Dialog open={openDrawerDialog} onOpenChange={setOpenDrawerDialog}>

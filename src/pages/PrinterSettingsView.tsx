@@ -295,6 +295,10 @@ export default function PrinterSettingsView() {
             <InterfacePicker kind="receipt" />
             <ConnectionFields kind="receipt" />
             <WidthPicker kind="receipt" />
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={printer.receiptAscii ?? true} onCheckedChange={v=>set('receiptAscii',!!v)}/>
+              English compatibility mode (plain text borders)
+            </label>
           </section>
 
           <Separator />
@@ -307,6 +311,10 @@ export default function PrinterSettingsView() {
             <InterfacePicker kind="kot" />
             <ConnectionFields kind="kot" />
             <WidthPicker kind="kot" />
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={printer.kotAscii ?? true} onCheckedChange={v=>set('kotAscii',!!v)}/>
+              English compatibility mode (plain text borders)
+            </label>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <Checkbox
                 checked={printer.autoPrintKot}

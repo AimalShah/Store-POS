@@ -15,6 +15,10 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
+    watch: {
+      // Editors can truncate a page before writing it. Don't cache the empty module.
+      awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 40 },
+    },
   },
   resolve: {
     alias: {

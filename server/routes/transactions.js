@@ -1,10 +1,10 @@
+import { createHash } from 'node:crypto';
+import { loadSales } from '../lib/sales.js';
 import { Router } from 'express';
 import { getDb, mapTransaction, auditLog } from '../db.js';
-import {
-  asyncHandler,
-  requireStaff,
-} from '../auth.js';
-import { recordDrawerCash } from '../lib/drawer-balance.js';
+import { asyncHandler, requireStaff } from '../auth.js';
+import { activeDrawer, cents, check, movement } from '../lib/ledger.js';
+import { cashAmount } from '../lib/drawer-balance.js';
 
 const router = Router();
 
@@ -17,9 +17,8 @@ function validateDelivery(body, db) {
   if (!completed) return null;
 
   const customerId = String(body.customer ?? '0');
-  const hasCustomer = customerId !== '0' && db
-    .prepare('SELECT id FROM customers WHERE id = ?')
-    .get(parseInt(customerId, 10));
+  const hasCustomer =
+    customerId !== '0' && db.prepare('SELECT id FROM customers WHERE id = ?').get(parseInt(customerId, 10));
   const hasOneTime =
     String(body.delivery_name || '').trim() &&
     String(body.delivery_contact || '').trim() &&
@@ -27,11 +26,9 @@ function validateDelivery(body, db) {
 
   if (hasCustomer || hasOneTime) return null;
   return {
-    error:
-      'Delivery orders need a chosen customer or complete one-time details (name, phone and address)',
+    error: 'Delivery orders need a chosen customer or complete one-time details (name, phone and address)',
   };
 }
-
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -51,7 +48,7 @@ function snapshotItems(items, db) {
 
     let cost = product ? Number(product.cost) || 0 : Number(item.cost) || 0;
     const sizeVariant = (item.selectedVariants || []).find(
-      (v) => (v.group || '').toLowerCase() === 'size' && v.name
+      (v) => (v.group || '').toLowerCase() === 'size' && v.name,
     );
     if (id && sizeVariant) {
       const sizeRow = db
@@ -84,6 +81,7 @@ function derivePayment(body) {
   let paid = 0;
   let change = 0;
   for (const line of breakdown) {
+    check(line && typeof line === 'object', 'Invalid payment line');
     const amount = Number(line.amount) || 0;
     const tendered = Number(line.tendered) || amount;
     paid += amount;
@@ -101,26 +99,23 @@ function localDay(iso) {
   return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
 }
 
-function localDayRange(iso) {
-  const d = new Date(iso);
-  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
-  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
-
 function nextInvoiceNumber(db, iso) {
-  const { startIso, endIso } = localDayRange(iso);
-  const row = db
+  const day = localDay(iso);
+  const { last_number } = db
     .prepare(
-      `SELECT COUNT(*) AS n FROM transactions
-       WHERE status = 1 AND date >= ? AND date <= ?`
+      `INSERT INTO invoice_sequences VALUES (?,1)
+    ON CONFLICT(day) DO UPDATE SET last_number=last_number+1 RETURNING last_number`,
     )
-    .get(startIso, endIso);
-  return `INV-${localDay(iso)}-${String((row.n || 0) + 1).padStart(3, '0')}`;
+    .get(day);
+  return `INV-${day}-${String(last_number).padStart(3, '0')}`;
 }
 
 router.get('/all', requireStaff, (_req, res) => {
-  const rows = getDb().prepare('SELECT * FROM transactions ORDER BY date DESC').all();
+  const rows = getDb()
+    .prepare(
+      'SELECT t.*, u.fullname AS refund_staff, r.created_at AS reversed_at, r.refunded, r.staff_id AS reversed_by, r.till AS reversal_till FROM transactions t LEFT JOIN reversals r ON r.sale_id=t.id LEFT JOIN users u ON u.id=r.staff_id ORDER BY t.date DESC,t.id DESC',
+    )
+    .all();
   res.json(rows.map(mapTransaction));
 });
 
@@ -129,7 +124,7 @@ router.get('/on-hold', (_req, res) => {
     .prepare(
       `SELECT * FROM transactions
        WHERE ref_number != '' AND status = 0
-       ORDER BY date DESC`
+       ORDER BY date DESC`,
     )
     .all();
   res.json(rows.map(mapTransaction));
@@ -140,7 +135,7 @@ router.get('/customer-orders', (_req, res) => {
     .prepare(
       `SELECT * FROM transactions
        WHERE customer != '0' AND status = 0 AND (ref_number IS NULL OR ref_number = '')
-       ORDER BY date DESC`
+       ORDER BY date DESC`,
     )
     .all();
   res.json(rows.map(mapTransaction));
@@ -160,6 +155,17 @@ router.get('/by-date', requireStaff, (req, res) => {
   const userId = parseInt(String(req.query.user), 10) || 0;
   const till = parseInt(String(req.query.till), 10) || 0;
 
+  if (status === 1) {
+    const sales = loadSales({ start: startDate, end: endDate, till, userId });
+    return res.json(
+      sales.reverse().map((row) => {
+        const tx = mapTransaction(row);
+        if (row.direction < 0) tx.items = tx.items.map((item) => ({ ...item, quantity: -item.quantity }));
+        return tx;
+      }),
+    );
+  }
+
   let sql = `SELECT * FROM transactions WHERE date >= ? AND date <= ? AND status = ?`;
   const params = [start, end, status];
 
@@ -173,7 +179,9 @@ router.get('/by-date', requireStaff, (req, res) => {
   }
   sql += ' ORDER BY date DESC';
 
-  const rows = getDb().prepare(sql).all(...params);
+  const rows = getDb()
+    .prepare(sql)
+    .all(...params);
   res.json(rows.map(mapTransaction));
 });
 
@@ -187,238 +195,228 @@ function validateItems(items) {
   return null;
 }
 
-router.post('/new', requireStaff, asyncHandler(async (req, res) => {
+function validatePayment(body, total, { paymentBreakdown, paid, change }) {
+  const due = cents(total);
+  check([1, 2, 3].includes(Number(body.payment_type ?? 1)), 'Invalid payment type');
+  check(body.payment_breakdown == null || Array.isArray(body.payment_breakdown), 'Invalid payment lines');
+  if (!paymentBreakdown.length) {
+    check(cents(body.paid) - cents(body.change ?? 0) === due, 'Payment must match total after change');
+    return;
+  }
+  let applied = 0;
+  for (const line of paymentBreakdown) {
+    check(['cash', 'card', 'mobile'].includes(line.method), 'Unknown payment method');
+    const amount = cents(line.amount);
+    const tendered = cents(line.tendered ?? line.amount);
+    check(line.method === 'cash' ? tendered >= amount : tendered === amount, 'Invalid amount tendered');
+    applied += amount;
+  }
+  check(applied === due && cents(paid) === due, 'Payment must match total');
+  // Change is derived from the tendered cash, never from the client's cached total.
+}
+
+const saveOrder = asyncHandler(async (req, res) => {
   const body = req.body || {};
-  const discount = parseFloat(body.discount) || 0;
-  if (discount < 0) {
-    return res.status(400).json({ error: 'Discount cannot be negative' });
-  }
-  const itemError = validateItems(body.items || []);
-  if (itemError) {
-    return res.status(400).json({ error: itemError });
-  }
-  const deliveryError = validateDelivery(body, getDb());
-  if (deliveryError) {
-    return res.status(400).json(deliveryError);
-  }
-
-  const items = snapshotItems(body.items || [], getDb());
-  const total = parseFloat(body.total) || 0;
-  const { paymentBreakdown, paid, change } = derivePayment(body);
-  const saleDate = body.date || new Date().toISOString();
-  const till = parseInt(body.till, 10) || 1;
-  const status = parseInt(body.status, 10) ?? 1;
-  const isPaid = status === 1 && paid >= total;
-
   const db = getDb();
-  if (isPaid) {
-    const openSession = db.prepare(`SELECT * FROM drawer_sessions WHERE till = ? AND status = 'open'`).get(till);
-    if (!openSession) {
-      if (process.env.NODE_ENV === 'test' && !req.headers['x-test-no-auto-drawer']) {
-        db.prepare(
-          `INSERT INTO drawer_sessions (user_id, user_name, till, float_amount, running_balance, status, opened_at)
-           VALUES (1, 'Admin', ?, 100, 100, 'open', ?)`
-        ).run(till, new Date().toISOString());
-      } else {
-        return res.status(400).json({ error: 'Drawer session required to complete sale. Please open the drawer.' });
+  const existingId = req.params.id ? Number(req.params.id) : null;
+  const status = Number(body.status);
+  check(status === 0 || status === 1, 'Invalid order status');
+  const complete = status === 1;
+  const till = Number(body.till ?? 1);
+  const total = cents(body.total) / 100;
+  check(Number(body.discount || 0) >= 0, 'Discount cannot be negative');
+  check(Array.isArray(body.items ?? []), 'Invalid items');
+  const itemError = validateItems(body.items || []);
+  check(!itemError, itemError);
+  const deliveryError = validateDelivery(body, db);
+  if (deliveryError) return res.status(400).json(deliveryError);
+  const payment = derivePayment(body);
+  const { paymentBreakdown, paid, change } = payment;
+  if (complete) validatePayment(body, total, payment);
+  const result = db
+    .transaction(() => {
+      const key = body.requestId || null;
+      check(
+        key === null || (typeof key === 'string' && key.length <= 128),
+        'Invalid payment request identifier',
+      );
+      const payload = createHash('sha256')
+        .update(
+          JSON.stringify([
+            existingId,
+            req.user.id,
+            till,
+            total,
+            body.items,
+            paymentBreakdown,
+            body.payment_type,
+            body.customer,
+            body.fulfillment,
+            body.discount,
+            body.tax,
+          ]),
+        )
+        .digest('hex');
+      if (complete && key) {
+        const prior = db
+          .prepare(
+            'SELECT i.*, t.date FROM issued_sales i JOIN transactions t ON t.id=i.sale_id WHERE request_id=?',
+          )
+          .get(key);
+        if (prior) {
+          check(prior.payload === payload, 'Payment was already submitted with different details');
+          return { id: prior.sale_id, ref_number: prior.invoice, date: prior.date };
+        }
       }
-    }
-  }
-  let invoiceRef = '';
-  const insert = db.transaction(() => {
-    const status = parseInt(body.status, 10) ?? 1;
-    const isPaid = status === 1 && paid >= total;
-    let ref = body.ref_number || '';
-    if (isPaid && !ref) {
-      ref = nextInvoiceNumber(db, saleDate);
-    }
-    invoiceRef = ref;
-
-    const result = db
-      .prepare(
-        `INSERT INTO transactions (
-          ref_number, customer, customer_name, status, user_id, user_name, till,
-          discount, subtotal, tax, total, paid, change, payment_type, payment_breakdown_json, items_json, date,
-          fulfillment, delivery_name, delivery_contact, delivery_address, shift_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        ref,
-        String(body.customer ?? '0'),
-        body.customer_name || '',
+      if (existingId !== null) {
+        const existing = db.prepare('SELECT status FROM transactions WHERE id=?').get(existingId);
+        check(existing?.status === 0, 'Only held orders can be edited');
+      }
+      const session = complete ? activeDrawer(db, till) : null;
+      const date = new Date().toISOString();
+      const ref = complete ? nextInvoiceNumber(db, date) : body.ref_number || '';
+      check(complete || !ref.startsWith('INV-'), 'Held orders cannot reserve an invoice');
+      const fields = {
+        ref_number: ref,
+        customer: String(body.customer ?? '0'),
+        customer_name: body.customer_name || '',
         status,
-        parseInt(body.user_id, 10) || 0,
-        body.user || body.user_name || '',
-        parseInt(body.till, 10) || 1,
-        parseFloat(body.discount) || 0,
-        parseFloat(body.subtotal) || 0,
-        parseFloat(body.tax) || 0,
+        user_id: req.user.id,
+        user_name: req.user.fullname,
+        till,
+        discount: Number(body.discount || 0),
+        subtotal: Number(body.subtotal || 0),
+        tax: Number(body.tax || 0),
         total,
         paid,
         change,
-        parseInt(body.payment_type, 10) || 1,
-        JSON.stringify(paymentBreakdown),
-        JSON.stringify(items),
-        saleDate,
-        body.fulfillment || 'takeaway',
-        body.delivery_name || '',
-        body.delivery_contact || '',
-        body.delivery_address || '',
-        parseInt(body.shift_id, 10) || null
-      );
+        payment_type: Number(body.payment_type || 1),
+        payment_breakdown_json: JSON.stringify(paymentBreakdown),
+        items_json: JSON.stringify(snapshotItems(body.items || [], db)),
+        date,
+        fulfillment: body.fulfillment || 'takeaway',
+        delivery_name: body.delivery_name || '',
+        delivery_contact: body.delivery_contact || '',
+        delivery_address: body.delivery_address || '',
+        shift_id: parseInt(body.shift_id, 10) || null,
+      };
+      const names = Object.keys(fields);
+      let id = existingId;
+      if (id === null) {
+        id = db
+          .prepare(
+            `INSERT INTO transactions (${names.join(',')}) VALUES (${names.map((n) => '@' + n).join(',')})`,
+          )
+          .run(fields).lastInsertRowid;
+      } else {
+        db.prepare(`UPDATE transactions SET ${names.map((n) => n + '=@' + n).join(',')} WHERE id=@id`).run({
+          ...fields,
+          id,
+        });
+      }
+      if (complete) {
+        db.prepare('INSERT INTO issued_sales VALUES (?,?,?,?)').run(id, ref, key, key ? payload : null);
+        const cash = cents(cashAmount(paymentBreakdown, fields.payment_type, total));
+        movement(db, req.user, session, 'sale', cash, { saleId: id, details: { ref_number: ref, total } });
+      }
+      return { id, ref_number: ref, date };
+    })
+    .immediate();
+  res.json({ ok: true, ...result });
+});
+router.post('/new', requireStaff, saveOrder);
+router.put('/new/:id', requireStaff, saveOrder);
 
-    if (isPaid) {
-      recordDrawerCash(db, {
-        till: parseInt(body.till, 10) || 1,
-        paymentBreakdown,
-        paymentType: parseInt(body.payment_type, 10) || 1,
-        total,
-      });
-    }
+router.post(
+  '/delete',
+  requireStaff,
+  asyncHandler(async (req, res) => {
+    const orderId = parseInt(req.body?.orderId ?? req.body?._id, 10);
+    const db = getDb();
+    const authUser = req.user || {};
+    const userId = authUser.id || 0;
+    const userName = authUser.fullname || 'Unknown';
 
-    return result.lastInsertRowid;
-  });
+    db.transaction(() => {
+      const transaction = db.prepare('SELECT * FROM transactions WHERE id = ?').get(orderId);
+      check(transaction?.status === 0, 'Only held orders can be deleted');
+      auditLog(db, userId, userName, 'delete', 'transaction', orderId, transaction, null);
+      db.prepare('DELETE FROM transactions WHERE id = ? AND status=0').run(orderId);
+    }).immediate();
+    res.sendStatus(200);
+  }),
+);
 
-  const id = insert();
-  res.json({ ok: true, id, ref_number: invoiceRef });
-}));
+router.post(
+  '/transactions/:id/void',
+  requireStaff,
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const found = db
+      .transaction(() => {
+        const tx = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
+        if (!tx) return false;
+        check(tx.status !== 2, 'Transaction is already voided');
+        check(tx.status === 1, 'Only completed sales can be voided');
+        const { action, reason, till } = req.body || {};
+        check(
+          ['refund', 'void'].includes(action) && typeof reason === 'string' && reason.trim(),
+          'Choose refund or cancellation and enter a reason',
+        );
+        const refund = action === 'refund';
+        const payoutTill = refund ? Number(till) : tx.till;
+        const details = { ref_number: tx.ref_number, total: tx.total, till: payoutTill, reason, cash: 0 };
+        if (refund) {
+          const session = activeDrawer(db, payoutTill);
+          const lines = JSON.parse(tx.payment_breakdown_json || '[]');
+          check(
+            Array.isArray(lines) &&
+              (!lines.length ||
+                (lines.every((l) => ['cash', 'card', 'mobile'].includes(l.method)) &&
+                  lines.reduce((sum, l) => sum + cents(l.amount), 0) === cents(tx.total))),
+            'Review original payments before refunding',
+          );
+          const cash = cents(cashAmount(lines, tx.payment_type, tx.total));
+          check(
+            cents(req.body.cash) === cash && cents(req.body.amount) === cents(tx.total),
+            'Confirm original payment amounts',
+          );
+          movement(db, req.user, session, 'refund', -cash, {
+            saleId: id,
+            reason,
+            details: { ref_number: tx.ref_number, total: tx.total },
+          });
+        } else {
+          auditLog(db, req.user.id, req.user.fullname, 'void', 'transaction', id, null, details);
+        }
+        db.prepare('INSERT INTO reversals VALUES (?,?,?,?,?,?)').run(
+          id,
+          Number(refund),
+          new Date().toISOString(),
+          payoutTill,
+          reason,
+          req.user.id,
+        );
+        db.prepare('UPDATE transactions SET status=2 WHERE id=?').run(id);
+        return true;
+      })
+      .immediate();
+    if (!found) return res.status(404).json({ error: 'Transaction not found' });
+    res.json({ ok: true, id, status: 2 });
+  }),
+);
 
-router.put('/new/:id', requireStaff, asyncHandler(async (req, res) => {
-  const body = req.body || {};
-  const discount = parseFloat(body.discount) || 0;
-  if (discount < 0) {
-    return res.status(400).json({ error: 'Discount cannot be negative' });
-  }
-  const itemError = validateItems(body.items || []);
-  if (itemError) {
-    return res.status(400).json({ error: itemError });
-  }
-  const id = parseInt(req.params.id ?? body._id ?? body.id, 10);
-  const deliveryError = validateDelivery(body, getDb());
-  if (deliveryError) {
-    return res.status(400).json(deliveryError);
-  }
-
-  const items = snapshotItems(body.items || [], getDb());
-  const total = parseFloat(body.total) || 0;
-  const { paymentBreakdown, paid, change } = derivePayment(body);
-  const status = parseInt(body.status, 10) ?? 1;
-  const saleDate = body.date || new Date().toISOString();
-
-  const db = getDb();
-  let invoiceRef = '';
-  const update = db.transaction(() => {
-    const existing = db.prepare('SELECT * FROM transactions WHERE id = ?').get(id);
-    const transitionToPaid = existing?.status === 0 && status === 1 && paid >= total;
-
-    let ref = body.ref_number ?? existing?.ref_number ?? '';
-    if (transitionToPaid && (!ref || ref.startsWith('H-'))) {
-      ref = nextInvoiceNumber(db, saleDate);
-    }
-    invoiceRef = ref;
-
-    db.prepare(
-      `UPDATE transactions SET
-        ref_number = ?, customer = ?, customer_name = ?, status = ?, user_id = ?, user_name = ?, till = ?,
-        discount = ?, subtotal = ?, tax = ?, total = ?, paid = ?, change = ?, payment_type = ?, payment_breakdown_json = ?, items_json = ?, date = ?,
-        fulfillment = ?, delivery_name = ?, delivery_contact = ?, delivery_address = ?, shift_id = ?
-       WHERE id = ?`
-    ).run(
-      ref,
-      String(body.customer ?? '0'),
-      body.customer_name || '',
-      status,
-      parseInt(body.user_id, 10) || 0,
-      body.user || body.user_name || '',
-      parseInt(body.till, 10) || 1,
-      parseFloat(body.discount) || 0,
-      parseFloat(body.subtotal) || 0,
-      parseFloat(body.tax) || 0,
-      total,
-      paid,
-      change,
-      parseInt(body.payment_type, 10) || 1,
-      JSON.stringify(paymentBreakdown),
-      JSON.stringify(items),
-      saleDate,
-      body.fulfillment || 'takeaway',
-      body.delivery_name || '',
-      body.delivery_contact || '',
-      body.delivery_address || '',
-      parseInt(body.shift_id, 10) || null,
-      id
-    );
-
-    // Decrement stock when completing a previously unpaid/hold order
-    if (transitionToPaid) {
-      recordDrawerCash(db, {
-        till: parseInt(body.till, 10) || 1,
-        paymentBreakdown,
-        paymentType: parseInt(body.payment_type, 10) || 1,
-        total,
-      });
-    }
-  });
-
-  update();
-  res.json({ ok: true, id, ref_number: invoiceRef });
-}));
-
-router.post('/delete', requireStaff, asyncHandler(async (req, res) => {
-  const orderId = parseInt(req.body?.orderId ?? req.body?._id, 10);
-  const db = getDb();
-  const authUser = req.user || {};
-  const userId = authUser.id || 0;
-  const userName = authUser.fullname || 'Unknown';
-
-  const transaction = db.prepare('SELECT * FROM transactions WHERE id = ?').get(orderId);
-  if (transaction) {
-    auditLog(db, userId, userName, 'delete', 'transaction', orderId, transaction, null);
-  }
-  db.prepare('DELETE FROM transactions WHERE id = ?').run(orderId);
-  res.sendStatus(200);
-}));
-
-// Void a transaction (refund) - restores stock and sets status to 2
-router.post('/transactions/:id/void', requireStaff, asyncHandler(async (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const authUser = req.user || {};
-  const userId = authUser.id || 0;
-  const userName = authUser.fullname || 'Unknown';
-
-  const db = getDb();
-  const transaction = db.prepare('SELECT * FROM transactions WHERE id = ?').get(id);
-
-  if (!transaction) {
-    return res.status(404).json({ error: 'Transaction not found' });
-  }
-
-  if (transaction.status === 2) {
-    return res.status(400).json({ error: 'Transaction is already voided' });
-  }
-
-  // Only allow voiding completed sales (status 1)
-  if (transaction.status !== 1) {
-    return res.status(400).json({ error: 'Only completed sales can be voided' });
-  }
-
-  const items = JSON.parse(transaction.items_json || '[]');
-
-  // Restore inventory
-
-  // Update transaction status to voided (2)
-  db.prepare('UPDATE transactions SET status = 2 WHERE id = ?').run(id);
-
-auditLog(db, userId, userName, 'void', 'transaction', id, transaction, { ...transaction, status: 2 });
-
-  res.json({ ok: true, id, status: 2 });
-}));
-
-router.get('/transaction/:transactionId', asyncHandler(async (req, res) => {
-  const row = getDb()
-    .prepare('SELECT * FROM transactions WHERE id = ?')
-    .get(parseInt(req.params.transactionId, 10));
-  res.json(mapTransaction(row));
-}));
+router.get(
+  '/transaction/:transactionId',
+  asyncHandler(async (req, res) => {
+    const row = getDb()
+      .prepare(
+        'SELECT t.*,r.refunded,r.created_at AS reversed_at FROM transactions t LEFT JOIN reversals r ON r.sale_id=t.id WHERE t.id=?',
+      )
+      .get(parseInt(req.params.transactionId, 10));
+    res.json(mapTransaction(row));
+  }),
+);
 
 export default router;

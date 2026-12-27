@@ -4,7 +4,7 @@ import { loadJwtSecret, mapShift, getDb } from '../server/db.js';
 
 let app;
 beforeEach(async () => {
-  app = await bootApp();
+  app = await bootApp({ saleTills: [1] });
 });
 afterEach(async () => {
   await app.close();

@@ -2,7 +2,7 @@ import { bootApp } from './helpers.js';
 
 let app;
 beforeEach(async () => {
-  app = await bootApp();
+  app = await bootApp({ saleTills: [1] });
 });
 afterEach(async () => {
   await app.close();
@@ -50,7 +50,7 @@ describe('No product-stock machinery', () => {
     });
     expect(sale.data.ok).toBe(true);
 
-    const voided = await client.request(`/api/transactions/${sale.data.id}/void`, { method: 'POST' });
+    const voided = await client.request(`/api/transactions/${sale.data.id}/void`, { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) });
     expect(voided.status).toBe(200);
 
     const { data: products } = await client.request('/api/inventory/products');

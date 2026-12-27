@@ -24,7 +24,7 @@ function tx(over = {}) {
     change: 0,
     payment_type: 1,
     items: over.items ?? [],
-    date: over.date ?? '2026-08-13T12:00:00.000Z',
+    date: over.date ?? '2026-08-13T12:00:00.000',
     ...over,
   };
 }
@@ -33,14 +33,14 @@ function cat(id, name) {
   return { _id: id, id, name };
 }
 
-const range = { preset: '7d', start: '2026-08-07T00:00:00.000Z', end: '2026-08-13T23:59:59.999Z' };
+const range = { preset: '7d', start: '2026-08-07T00:00:00.000', end: '2026-08-13T23:59:59.999' };
 
 describe('dashboard chart aggregations', () => {
   test('buildTrendSeries produces a continuous daily series and sums totals', () => {
     const txs = [
-      tx({ total: 10, date: '2026-08-10T10:00:00.000Z' }),
-      tx({ total: 5, date: '2026-08-10T18:00:00.000Z' }),
-      tx({ total: 20, date: '2026-08-12T09:00:00.000Z' }),
+      tx({ total: 10, date: '2026-08-10T10:00:00.000' }),
+      tx({ total: 5, date: '2026-08-10T18:00:00.000' }),
+      tx({ total: 20, date: '2026-08-12T09:00:00.000' }),
     ];
     const series = buildTrendSeries(txs, range);
     // One point per day across the whole range (7d => 7 points), gaps zero-filled.
@@ -57,13 +57,13 @@ describe('dashboard chart aggregations', () => {
   test('buildTrendSeries buckets "today" hourly', () => {
     const today = {
       preset: 'today',
-      start: '2026-08-13T00:00:00.000Z',
-      end: '2026-08-13T23:59:59.999Z',
+      start: '2026-08-13T00:00:00.000',
+      end: '2026-08-13T23:59:59.999',
     };
     const txs = [
-      tx({ total: 12, date: '2026-08-13T08:30:00.000Z' }),
-      tx({ total: 8, date: '2026-08-13T08:45:00.000Z' }),
-      tx({ total: 30, date: '2026-08-13T20:15:00.000Z' }),
+      tx({ total: 12, date: '2026-08-13T08:30:00.000' }),
+      tx({ total: 8, date: '2026-08-13T08:45:00.000' }),
+      tx({ total: 30, date: '2026-08-13T20:15:00.000' }),
     ];
     const series = buildTrendSeries(txs, today);
     expect(series.length).toBe(24); // hourly buckets

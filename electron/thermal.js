@@ -1,3 +1,4 @@
+import { invoiceDiscount, discountRate } from '../server/lib/discounts.js';
 import { characterSet, printer as ThermalPrinter, types } from 'node-thermal-printer';
 import { getDb } from '../server/db.js';
 import { PrinterManager } from './printer/PrinterManager.js';
@@ -39,6 +40,7 @@ export function readPrinterConfig() {
       usbDevice: row.usb_device || '',
       networkHost: row.network_host || '',
       networkPort: row.network_port || 9100,
+      ascii: row.receipt_ascii !== 0,
       width: row.width || 58,
     },
     kot: {
@@ -46,6 +48,7 @@ export function readPrinterConfig() {
       usbDevice: row.kot_usb_device || '',
       networkHost: row.kot_network_host || '',
       networkPort: row.kot_network_port || 9100,
+      ascii: row.kot_ascii !== 0,
       width: row.kot_width || 58,
     },
     autoPrintKot: !!row.auto_print_kot,
@@ -100,7 +103,22 @@ export function makePrinter(conf) {
   }
   logger.info({ interface: conf.interface, uri, width: options.width, usesWindowsSpooler: !!options.driver },
     `${DEBUG_TAG} Thermal printer client created`);
-  return new ThermalPrinter(options);
+  const printer = new ThermalPrinter(options);
+  if (conf.ascii !== false) {
+    // Leave raster images and ESC/POS commands intact. Only transform visible text.
+    const plain = value => {
+      const text = String(value).normalize('NFKD').replace(/[\u0300-\u036f]/g,'')
+        .replace(/[─–—]/g,'-').replace(/[┌┐└┘]/g,'+').replace(/│/g,'|')
+        .replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/\s/g,' ');
+      if (/[^ -~]/.test(text)) throw new Error('Non-ASCII receipt text requires the formatted print path');
+      return text;
+    };
+    const println = printer.println.bind(printer);
+    const leftRight = printer.leftRight.bind(printer);
+    printer.println = value => println(plain(value));
+    printer.leftRight = (left,right) => leftRight(plain(left),plain(right));
+  }
+  return printer;
 }
 
 function money(n, symbol) {
@@ -114,7 +132,7 @@ function cap(value) {
 
 function orderNumber(tx) {
   const m = String(tx.ref_number ?? '').match(/(\d+)\s*$/);
-  return m ? m[1].slice(-3).padStart(3, '0') : String(tx.id ?? '');
+  return m ? m[1].padStart(3, '0') : String(tx.id ?? '');
 }
 
 function centered(printer, text) {
@@ -229,14 +247,15 @@ export async function writeReceipt(printer, tx, settings, { logoPath, logoBuffer
   // Order number (+ voided marker, the on-screen watermark equivalent)
   printer.bold(true);
   printer.println(`ORDER #${orderNumber(tx)}`);
-  if (isVoided) printer.println('*** VOIDED ***');
+  if (tx.ref_number) printer.println(tx.ref_number);
+  if (isVoided) printer.println(tx.refunded ? '*** REFUNDED ***' : '*** VOIDED ***');
   printer.bold(false);
 
   gap(printer);
 
   // Meta rows: label left, value right
   printer.alignLeft();
-  row('Date', new Date(tx.date).toLocaleString());
+  row('Date', new Date(tx.date).toLocaleString('en-GB'));
   row('Cashier', tx.user || '-');
   row('Customer', tx.customer_name || 'Walk-in');
 
@@ -288,8 +307,14 @@ export async function writeReceipt(printer, tx, settings, { logoPath, logoBuffer
   rule(printer, totalWidth);
 
   // Totals, then payment lines, then change — one continuous block like the UI
-  row('Subtotal', money(tx.subtotal, symbol));
-  if (Number(tx.discount) > 0) row('Discount', `-${money(tx.discount, symbol)}`);
+  const discount = invoiceDiscount(tx);
+  row('Subtotal', money(discount.grossCents / 100, symbol));
+  if (discount.discountCents > 0) {
+    const amount = `-${money(discount.discountCents / 100, symbol)}`;
+    const rate = `${discountRate(discount)}%`;
+    const label = `Discount (${rate})`;
+    row(label.length + amount.length < totalWidth ? label : `Disc. ${rate}`, amount);
+  }
   if (Number(tx.tax) > 0) row(cap(settings?.tax || 'Tax'), money(tx.tax, symbol));
   row('TOTAL', money(tx.total, symbol), true);
 
@@ -342,7 +367,7 @@ export function writeKot(printer, tx) {
   printer.bold(false);
 
   printer.alignLeft();
-  centered(printer, new Date(tx.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  centered(printer, new Date(tx.date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
   printer.newLine();
   printer.drawLine();
 

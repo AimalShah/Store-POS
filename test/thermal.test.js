@@ -439,7 +439,7 @@ describe('Thermal: receipt and KOT formatting', () => {
       items: [{ quantity: 1, name: 'Pizza', components: [] }],
     });
     const printed = p.calls.map((c) => c[1]).join('');
-    expect(printed).toContain('ORDER #211');
+    expect(printed).toContain('ORDER #40211');
     const sizeCall = p.calls.find((c) => c[0] === 'setTextSize');
     expect(sizeCall).toEqual(['setTextSize', 2, 2]);
     expect(p.calls.some((c) => c[0] === 'setTextNormal')).toBe(true);
@@ -628,4 +628,32 @@ describe('Thermal: saved settings drive real printing end-to-end', () => {
     expect(buf.subarray(-5, -2).equals(ESC_POS_FULL_CUT)).toBe(true);
     await mock.close();
   });
+});
+
+test.each([58,80])('English mode keeps ASCII borders and the complete number at %imm',async width=>{
+  const printer=makePrinter({interface:'network',networkHost:'127.0.0.1',width,ascii:true});
+  const tx={...TINY_TX,ref_number:'INV-20261227-1000'};
+  await writeReceipt(printer,tx,TINY_SETTINGS);
+  const text=printer.getBuffer().toString('latin1');
+  expect(text).toContain('ORDER #1000');
+  expect(text).toContain(tx.ref_number);
+  expect(text).toContain('-'.repeat(width===80?48:32));
+  expect(text).not.toContain('\xC4');
+  printer.clear();
+  writeKot(printer,tx);
+  expect(printer.getBuffer().toString('latin1')).toContain('ORDER #1000');
+  expect(printer.getBuffer().toString('latin1')).toContain('|');
+});
+
+test.each([32, 48])('discounted receipt at %i columns shows the combined discount once', async (width) => {
+  const printer = fakePrinter();
+  printer.getWidth = () => width;
+  await writeReceipt(printer, {
+    ref_number: 'INV-001', date: new Date().toISOString(),
+    items: [{ name: 'Tea', quantity: 2, price: 100, discountType: 'percent', discountValue: 10 }],
+    subtotal: 180, discount: 20, total: 160, paid: 160, change: 0,
+  }, { symbol: 'Rs' });
+  expect(printer.calls).toContainEqual(['leftRight', 'Subtotal', 'Rs200.00']);
+  expect(printer.calls).toContainEqual(['leftRight', 'Discount (20%)', '-Rs40.00']);
+  expect(printer.calls).toContainEqual(['leftRight', 'TOTAL', 'Rs160.00']);
 });

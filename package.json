@@ -7,6 +7,10 @@
   "main": "electron/main.js",
   "type": "module",
   "scripts": {
+    "preseed:demo": "npm run native:node",
+    "predemo": "npm run native:electron",
+    "seed:demo": "node scripts/seed-demo.mjs",
+    "demo": "vite build && electron . --demo",
     "native:node": "node scripts/use-native.mjs node",
     "native:electron": "node scripts/use-native.mjs electron",
     "predev": "npm run native:electron",

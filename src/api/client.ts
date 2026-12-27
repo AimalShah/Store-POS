@@ -89,17 +89,41 @@ export type ModifierGroup = { name: string; options: ModifierOption[] };
 export type SelectedVariant = { group: string; name: string; priceDelta: number };
 export type SelectedModifier = { name: string; priceDelta: number };
 
+export type DrawerBreakdown = {
+  pettyCash: number;
+  openingFloat: number;
+  baseline: number;
+  cashSales: number;
+  cashRefunds: number;
+  netCashSales: number;
+  deposits: number;
+  expenses: number;
+  withdrawals: number;
+  cardSales: number;
+  mobileSales: number;
+  expectedCash: number;
+  totalSales: number;
+  expectedTotal: number;
+};
+
 export type DrawerSession = {
   id: number;
   till: number;
   floatAmount: number;
+  runningBalance: number;
   countedCash: number | null;
+  countedPettyCash?: number | null;
+  countedCashSales?: number | null;
+  countedExpenses?: number | null;
+  countedCard?: number | null;
+  countedMobile?: number | null;
   variance: number | null;
   status: string;
   openedAt: string;
   closedAt: string | null;
   userId?: number;
   userName?: string;
+  breakdown?: DrawerBreakdown | null;
 };
 
 export type AuditLog = {
@@ -109,8 +133,7 @@ export type AuditLog = {
   action: string;
   entityType: string;
   entityId: number | null;
-  oldValue: unknown | null;
-  newValue: unknown | null;
+  description: string;
   createdAt: string;
 };
 
@@ -163,6 +186,7 @@ export type PrinterSettings = {
   kotNetworkHost: string;
   kotNetworkPort: number;
   kotWidth: 58 | 80;
+  receiptAscii?:boolean; kotAscii?:boolean;
   autoPrintKot: boolean;
 };
 
@@ -197,6 +221,7 @@ export type Transaction = {
   _id: number;
   id: number;
   ref_number: string;
+  payout?:boolean; refund_staff?:string; reversed_at?: string; refunded?: number; reversed_by?: number; reversal_till?: number;
   customer: string;
   customer_name: string;
   status: number;
@@ -260,6 +285,7 @@ export type ZReport = {
 };
 
 export type ReportSummary = {
+  dailyDiscounts: { day: string; grossCents: number; discountCents: number }[];
   summary: {
     saleCount: number;
     itemsSold: number;
@@ -555,13 +581,13 @@ export const api = {
   },
 
   createTransaction: (body: Record<string, unknown>) =>
-    request<{ ok: boolean; id: number; ref_number: string }>('/new', {
+    request<{ ok: boolean; id: number; ref_number: string; date:string }>('/new', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
 
   updateTransaction: (body: Record<string, unknown>) =>
-    request<{ ok: boolean; id: number; ref_number: string }>(
+    request<{ ok: boolean; id: number; ref_number: string; date:string }>(
       `/new/${body._id ?? body.id}`,
       {
         method: 'PUT',
@@ -569,7 +595,7 @@ export const api = {
       }
     ),
 
-  deleteTransaction: (orderId: number) =>
+  discardHeldOrder: (orderId: number) =>
     request('/delete', { method: 'POST', body: JSON.stringify({ orderId }) }),
 
   getMediaLibrary: () => request<MediaItem[]>('/media/library'),
@@ -624,25 +650,52 @@ export const api = {
         till: number;
         openSession: DrawerSession | null;
         closedSessions: DrawerSession[];
-        live: { cashSales: number; expectedCash: number } | null;
+        live: (DrawerBreakdown & { cashSales: number; expectedCash: number }) | null;
         summary: {
           totalSessions: number;
           totalFloat: number;
           totalClose: number;
           totalVariance: number;
+          totalExpenses: number;
+          totalCashSales: number;
+          totalCardSales: number;
+          totalMobileSales: number;
+          totalSales: number;
         };
       }>(`/drawer/summary${q.toString() ? `?${q.toString()}` : ''}`);
     },
 
     openDrawerSession: (body: { floatAmount: number; till: number }) =>
-      request<DrawerSession>(
+      request<{session:DrawerSession}>(
         `/drawer/open`,
         { method: 'POST', body: JSON.stringify(body) }
       ),
 
-    closeDrawerSession: (sessionId: number, body: { countedCash: number }) =>
-      request<DrawerSession>(
+    closeDrawerSession: (
+      sessionId: number,
+      body: {
+        countedCash: number;
+        expectedCash: number;
+        reason: string;
+        confirmZero: boolean;
+        countedPettyCash?: number;
+        countedCashSales?: number;
+        countedExpenses?: number;
+        countedCard?: number;
+        countedMobile?: number;
+      }
+    ) =>
+      request<{session:DrawerSession}>(
         `/drawer/${sessionId}/close`,
+        { method: 'POST', body: JSON.stringify(body) }
+      ),
+
+    recordDrawerMovement: (
+      sessionId: number,
+      body: { kind: 'expense' | 'deposit' | 'withdrawal'; amount: number; reason: string; key: string }
+    ) =>
+      request<{ ok: boolean }>(
+        `/drawer/${sessionId}/movement`,
         { method: 'POST', body: JSON.stringify(body) }
       ),
 

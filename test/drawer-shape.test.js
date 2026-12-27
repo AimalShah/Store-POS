@@ -40,7 +40,7 @@ describe('Drawer session API shape', () => {
 
     await app.client.request(`/api/drawer/${opened.session.id}/close`, {
       method: 'POST',
-      body: JSON.stringify({ countedCash: 90 }),
+      body: JSON.stringify({ reason: 'Recounted', countedCash: 90 }),
     });
 
     const { data: sessions } = await app.client.request('/api/drawer?till=2');

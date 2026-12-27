@@ -2,7 +2,7 @@ import { bootApp } from './helpers.js';
 
 let app;
 beforeEach(async () => {
-  app = await bootApp();
+  app = await bootApp({ saleTills: [1] });
   await app.client.login();
 });
 afterEach(async () => {

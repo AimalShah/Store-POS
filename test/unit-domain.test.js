@@ -36,7 +36,7 @@ describe('invoice number format', () => {
 // --- aggregation over a real database ------------------------------------
 let app;
 beforeEach(async () => {
-  app = await bootApp();
+  app = await bootApp({ saleTills: [1] });
   await app.client.login();
 });
 afterEach(async () => {

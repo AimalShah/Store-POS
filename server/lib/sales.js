@@ -1,3 +1,4 @@
+import { addPaidDiscount } from './discounts.js';
 import { getDb } from '../db.js';
 
 const METHOD_BY_TYPE = { 1: 'cash', 2: 'card', 3: 'mobile' };
@@ -19,25 +20,46 @@ export function itemLineTotal(item) {
   return Math.max(0, base - Number(item.discountValue));
 }
 
-// Paid sales over an optional window, optionally scoped to a till.
-export function loadSales({ start, end, till } = {}) {
+// A refund belongs to the payout window, even if the original drawer is closed.
+export function loadSales({ start, end, till, userId } = {}) {
   const db = getDb();
-  let sql = `SELECT * FROM transactions WHERE status = 1`;
-  const params = [];
-  if (start) {
-    sql += ' AND date >= ?';
-    params.push(start.toISOString());
+  const params = {
+    start: start?.toISOString() ?? null,
+    end: end ? new Date(end.getTime() + 1).toISOString() : null,
+    till: till || null,
+    user: userId || null,
+  };
+  const rows = db
+    .prepare(
+      `
+    SELECT * FROM (
+      SELECT t.*, 1 AS direction, t.date AS occurred, t.till AS register, t.user_id AS operator
+      FROM transactions t LEFT JOIN reversals r ON t.id=r.sale_id
+      WHERE t.status=1 OR r.refunded=1
+      UNION ALL
+      SELECT t.*, -1, r.created_at, r.till, r.staff_id
+      FROM reversals r JOIN transactions t ON t.id=r.sale_id WHERE r.refunded=1
+    ) WHERE (@start IS NULL OR occurred>=@start) AND (@end IS NULL OR occurred<@end)
+      AND (@till IS NULL OR register=@till) AND (@user IS NULL OR operator=@user)
+    ORDER BY occurred,id`,
+    )
+    .all(params);
+  // Cancel matching pairs within one reporting period. Keep the full history in Sales.
+  const net = new Map();
+  for (const row of rows) {
+    if (row.direction === 1) {
+      net.set(row.id, row);
+      continue;
+    }
+    if (net.delete(row.id)) continue;
+    const payout = { ...row, date: row.occurred, till: row.register, user_id: row.operator };
+    for (const name of ['subtotal', 'tax', 'discount', 'total', 'paid']) payout[name] = -row[name];
+    payout.payment_breakdown_json = JSON.stringify(
+      parseJson(row.payment_breakdown_json, []).map((p) => ({ ...p, amount: -p.amount })),
+    );
+    net.set(row.id, payout);
   }
-  if (end) {
-    sql += ' AND date <= ?';
-    params.push(end.toISOString());
-  }
-  if (till) {
-    sql += ' AND till = ?';
-    params.push(till);
-  }
-  sql += ' ORDER BY date ASC';
-  return db.prepare(sql).all(...params);
+  return [...net.values()];
 }
 
 export function computeBestSellers({ start, end, till, limit } = {}) {
@@ -48,26 +70,22 @@ export function computeBestSellers({ start, end, till, limit } = {}) {
   for (const row of rows) {
     const items = parseJson(row.items_json, []);
     for (const item of items) {
-      const qty = Number(item.quantity) || 0;
+      const qty = row.direction * (Number(item.quantity) || 0);
       const productId = parseInt(item.id ?? item._id, 10);
       const key = productId || item.name || 'Unknown';
-      const current =
-        bestSellers.get(key) ||
-        {
-          id: productId || null,
-          name: item.name || 'Unknown',
-          quantity: 0,
-          revenue: 0,
-        };
+      const current = bestSellers.get(key) || {
+        id: productId || null,
+        name: item.name || 'Unknown',
+        quantity: 0,
+        revenue: 0,
+      };
       current.quantity += qty;
-      current.revenue += itemLineTotal(item);
+      current.revenue += row.direction * itemLineTotal(item);
       bestSellers.set(key, current);
     }
   }
 
-  const ranked = [...bestSellers.values()].sort(
-    (a, b) => b.quantity - a.quantity || b.revenue - a.revenue
-  );
+  const ranked = [...bestSellers.values()].sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue);
   return typeof limit === 'number' ? ranked.slice(0, limit) : ranked;
 }
 
@@ -76,7 +94,10 @@ export function computeSalesSummary({ start, end, till } = {}) {
   const rows = loadSales({ start, end, till });
 
   const productCats = new Map(
-    db.prepare('SELECT id, category FROM products').all().map((p) => [p.id, p.category])
+    db
+      .prepare('SELECT id, category FROM products')
+      .all()
+      .map((p) => [p.id, p.category]),
   );
 
   let saleCount = 0;
@@ -86,12 +107,13 @@ export function computeSalesSummary({ start, end, till } = {}) {
   let tax = 0;
   let totalSales = 0;
 
+  const daily = new Map();
   const byCategory = new Map();
   const byPayment = new Map();
   const bestSellers = new Map();
 
   for (const row of rows) {
-    saleCount += 1;
+    saleCount += row.direction;
     subtotal += row.subtotal || 0;
     discount += row.discount || 0;
     tax += row.tax || 0;
@@ -99,22 +121,27 @@ export function computeSalesSummary({ start, end, till } = {}) {
 
     let breakdown = parseJson(row.payment_breakdown_json, []);
     if (!breakdown.length) {
-      breakdown = [
-        { method: METHOD_BY_TYPE[row.payment_type] || 'cash', amount: row.total || 0 },
-      ];
+      breakdown = [{ method: METHOD_BY_TYPE[row.payment_type] || 'cash', amount: row.total || 0 }];
     }
     for (const pb of breakdown) {
       const method = pb.method || METHOD_BY_TYPE[row.payment_type] || 'cash';
       const current = byPayment.get(method) || { method, count: 0, amount: 0 };
-      current.count += 1;
+      current.count += row.direction;
       current.amount += Number(pb.amount) || 0;
       byPayment.set(method, current);
     }
 
     const items = parseJson(row.items_json, []);
+    if (row.status === 1) {
+      const date = new Date(row.date);
+      const day = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+      const totals = daily.get(day) ?? { day, grossCents: 0, discountCents: 0 };
+      addPaidDiscount(totals, { ...row, items });
+      daily.set(day, totals);
+    }
     for (const item of items) {
-      const lineTotal = itemLineTotal(item);
-      const qty = Number(item.quantity) || 0;
+      const lineTotal = row.direction * itemLineTotal(item);
+      const qty = row.direction * (Number(item.quantity) || 0);
       itemsSold += qty;
 
       const productId = parseInt(item.id ?? item._id, 10);
@@ -125,14 +152,12 @@ export function computeSalesSummary({ start, end, till } = {}) {
       byCategory.set(category, catCurrent);
 
       const sellerKey = productId || item.name || 'Unknown';
-      const sellerCurrent =
-        bestSellers.get(sellerKey) ||
-        {
-          id: productId || null,
-          name: item.name || 'Unknown',
-          quantity: 0,
-          revenue: 0,
-        };
+      const sellerCurrent = bestSellers.get(sellerKey) || {
+        id: productId || null,
+        name: item.name || 'Unknown',
+        quantity: 0,
+        revenue: 0,
+      };
       sellerCurrent.quantity += qty;
       sellerCurrent.revenue += lineTotal;
       bestSellers.set(sellerKey, sellerCurrent);
@@ -140,11 +165,10 @@ export function computeSalesSummary({ start, end, till } = {}) {
   }
 
   return {
+    dailyDiscounts: [...daily.values()].reverse(),
     summary: { saleCount, itemsSold, subtotal, discount, tax, totalSales },
     byCategory: [...byCategory.values()].sort((a, b) => b.revenue - a.revenue),
     byPaymentMethod: [...byPayment.values()].sort((a, b) => b.amount - a.amount),
-    bestSellers: [...bestSellers.values()].sort(
-      (a, b) => b.quantity - a.quantity || b.revenue - a.revenue
-    ),
+    bestSellers: [...bestSellers.values()].sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue),
   };
 }

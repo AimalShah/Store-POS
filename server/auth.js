@@ -32,7 +32,7 @@ function cleanupExpiredAttempts() {
   }
 }
 
-setInterval(cleanupExpiredAttempts, 60 * 1000);
+setInterval(cleanupExpiredAttempts, 60 * 1000).unref();
 
 export function loginRateLimit(req, res, next) {
   if (process.env.NODE_ENV === 'test') {
@@ -154,6 +154,7 @@ export function hashPassword(password) {
 export function asyncHandler(fn) {
   return (req, res, next) => {
     Promise.resolve(fn(req, res, next)).catch((err) => {
+      if (err.validation) return res.status(400).json({ error: err.message });
       logger.error({ err: err.message, stack: err.stack, path: req.path, method: req.method }, 'Route error');
       if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
         return res.status(400).json({ error: 'Invalid JSON' });

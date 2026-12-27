@@ -8,15 +8,15 @@ export type DateRange = {
 
 export function buildDateRange(preset: RangePreset, now: Date = new Date()): DateRange {
   const end = new Date(now);
-  end.setUTCHours(23, 59, 59, 999);
+  end.setHours(23, 59, 59, 999);
 
   const start = new Date(now);
   if (preset === 'today') {
-    start.setUTCHours(0, 0, 0, 0);
+    start.setHours(0, 0, 0, 0);
   } else {
     const days = Number(preset.replace('d', ''));
-    start.setUTCDate(start.getUTCDate() - (days - 1));
-    start.setUTCHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (days - 1));
+    start.setHours(0, 0, 0, 0);
   }
 
   return { preset, start: start.toISOString(), end: end.toISOString() };

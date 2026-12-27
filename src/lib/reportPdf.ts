@@ -22,11 +22,7 @@ function cap(value: string): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
-// Bill header shows only the sequence tail of INV-YYYYMMDD-NNN refs (e.g. 013).
-function orderNumber(tx: Transaction): string {
-  const m = String(tx.ref_number ?? '').match(/(\d+)\s*$/);
-  return m ? m[1].slice(-3).padStart(3, '0') : String(tx.id ?? '');
-}
+import { orderNumber, invoiceDiscount, discountRate } from '../lib/saleActivity';
 
 function fmtDate(iso?: string): string {
   if (!iso) return '';
@@ -88,6 +84,10 @@ function drawHeader(doc: jsPDF, settings: Settings | null, title: string, subtit
 function drawSection(doc: jsPDF, section: Section): number {
   const pageW = doc.internal.pageSize.getWidth();
   let y = section.startY + 6;
+  if (y > doc.internal.pageSize.getHeight() - 118) {
+    doc.addPage();
+    y = MARGIN;
+  }
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
@@ -107,7 +107,7 @@ function drawSection(doc: jsPDF, section: Section): number {
     startY: y,
     head: section.head,
     body: section.body,
-    margin: { left: MARGIN, right: MARGIN },
+    margin: { left: MARGIN, right: MARGIN, bottom: 56 },
     styles: {
       fontSize: 9,
       cellPadding: 4,
@@ -155,6 +155,11 @@ export function buildSalesReportPdf(args: {
   const { settings, start, end, report } = args;
   const symbol = settings?.symbol || '';
   const s = report.summary;
+  const daily = report.dailyDiscounts ?? [];
+  const discounts = daily.reduce((sum, day) => ({
+    grossCents: sum.grossCents + day.grossCents,
+    discountCents: sum.discountCents + day.discountCents,
+  }), { grossCents: 0, discountCents: 0 });
   const doc = newDoc();
 
   const range = start && end ? `${fmtDate(start)}  –  ${fmtDate(end)}` : 'All dates';
@@ -162,14 +167,14 @@ export function buildSalesReportPdf(args: {
 
   y = drawSection(doc, {
     title: 'Summary',
-    head: [['Total Sales', 'Orders', 'Items Sold', 'Tax', 'Discount']],
+    head: [['Total Sales', 'Orders', 'Items Sold', 'Tax', 'Paid discounts']],
     body: [
       [
         money(s.totalSales, symbol),
         String(s.saleCount),
         String(s.itemsSold),
         money(s.tax, symbol),
-        money(s.discount, symbol),
+        `${money(discounts.discountCents / 100, symbol)} (${discountRate(discounts)}%)`,
       ],
     ],
     startY: y,
@@ -179,8 +184,8 @@ export function buildSalesReportPdf(args: {
     title: 'Totals',
     head: [['Metric', 'Value']],
     body: [
-      ['Gross Sales (subtotal)', money(s.subtotal, symbol)],
-      ['Discounts', `- ${money(s.discount, symbol)}`],
+      ['Subtotal after item discounts', money(s.subtotal, symbol)],
+      ['Order discounts (net)', `- ${money(s.discount, symbol)}`],
       ['Tax', money(s.tax, symbol)],
       ['Net Sales', money(s.totalSales, symbol)],
       ['Orders', String(s.saleCount)],
@@ -188,6 +193,18 @@ export function buildSalesReportPdf(args: {
     ],
     startY: y,
     align: { 1: 'right' },
+  });
+
+  y = drawSection(doc, {
+    title: 'Daily discounts on paid sales',
+    head: [['Day', 'Before discounts and tax', 'Discount', 'Discount %']],
+    body: daily.map((day) => [
+      day.day, money(day.grossCents / 100, symbol),
+      money(day.discountCents / 100, symbol), `${discountRate(day)}%`,
+    ]),
+    startY: y,
+    align: { 1: 'right', 2: 'right', 3: 'right' },
+    emptyText: 'No paid sales in this range.',
   });
 
   y = drawSection(doc, {
@@ -321,10 +338,11 @@ export function buildShiftReportPdf(args: {
 
 export function buildInvoicePdf(args: { settings: Settings | null; tx: Transaction }): ArrayBuffer {
   const { settings, tx } = args;
+  const discount = invoiceDiscount(tx);
   const symbol = settings?.symbol || '';
   const doc = newDoc();
 
-  let y = drawHeader(doc, settings, 'Order', `Order #${orderNumber(tx)}`);
+  let y = drawHeader(doc, settings, tx.refunded ? 'Refunded' : tx.status === 2 ? 'Voided' : 'Order', `Order #${orderNumber(tx)}   ${tx.ref_number || ''}`);
 
   const infoRows: string[][] = [
     ['Date', fmtDate(tx.date)],
@@ -363,8 +381,10 @@ export function buildInvoicePdf(args: { settings: Settings | null; tx: Transacti
     title: 'Totals',
     head: [['Metric', 'Value']],
     body: [
-      ['Subtotal', money(tx.subtotal, symbol)],
-      ['Discount', `- ${money(tx.discount, symbol)}`],
+      ['Subtotal', money(discount.grossCents / 100, symbol)],
+      ...(discount.discountCents > 0
+        ? [[`Discount (${discountRate(discount)}%)`, `- ${money(discount.discountCents / 100, symbol)}`]]
+        : []),
       ['Tax', money(tx.tax, symbol)],
       ['Total', money(tx.total, symbol)],
       ['Amount Paid', money(tx.paid, symbol)],

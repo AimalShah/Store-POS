@@ -2,7 +2,7 @@ import { bootApp } from './helpers.js';
 
 let app;
 beforeEach(async () => {
-  app = await bootApp();
+  app = await bootApp({ saleTills: [1] });
   await app.client.login();
 });
 afterEach(async () => {
@@ -52,7 +52,7 @@ describe('Refund/Void flow', () => {
 
     const { status: voidStatus, data: voidData } = await app.client.request(
       `/api/transactions/${sale.id}/void`,
-      { method: 'POST' }
+      { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) }
     );
     expect(voidStatus).toBe(200);
     expect(voidData.ok).toBe(true);
@@ -77,10 +77,10 @@ describe('Refund/Void flow', () => {
     });
 
     // Void once
-    await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST' });
+    await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) });
 
     // Try to void again
-    const { status, data } = await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST' });
+    const { status, data } = await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) });
     expect(status).toBe(400);
     expect(data.error).toBe('Transaction is already voided');
   });
@@ -100,13 +100,13 @@ describe('Refund/Void flow', () => {
       ),
     });
 
-    const { status, data } = await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST' });
+    const { status, data } = await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) });
     expect(status).toBe(400);
     expect(data.error).toBe('Only completed sales can be voided');
   });
 
   test('void non-existent transaction returns 404', async () => {
-    const { status, data } = await app.client.request('/api/transactions/99999/void', { method: 'POST' });
+    const { status, data } = await app.client.request('/api/transactions/99999/void', { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) });
     expect(status).toBe(404);
     expect(data.error).toBe('Transaction not found');
   });
@@ -145,7 +145,7 @@ describe('Refund/Void flow', () => {
     // Void as cashier — the till is open to every role
     const { status, data } = await app.client.request(
       `/api/transactions/${sale.id}/void`,
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) },
       login.token
     );
     expect(status).toBe(200);
@@ -180,7 +180,7 @@ describe('Refund/Void flow', () => {
     });
     expect(sale.ok).toBe(true);
 
-    const { status } = await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST' });
+    const { status } = await app.client.request(`/api/transactions/${sale.id}/void`, { method: 'POST', body: JSON.stringify({ action:'void',reason:'Entered by mistake' }) });
     expect(status).toBe(200);
   });
 });

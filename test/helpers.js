@@ -6,7 +6,7 @@ import { createServer } from '../server/index.js';
 
 // bootApp({ dbPath }) reuses an existing database file (for legacy-upgrade
 // simulations); bootApp() creates a throwaway one.
-export async function bootApp({ dbPath: existingDbPath } = {}) {
+export async function bootApp({ dbPath: existingDbPath, saleTills = [] } = {}) {
   const tmp = path.join(os.tmpdir(), `pos-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const dbPath = existingDbPath || path.join(tmp, 'pos-test.sqlite');
   const baseDir = existingDbPath ? path.dirname(existingDbPath) : tmp;
@@ -50,6 +50,13 @@ export async function bootApp({ dbPath: existingDbPath } = {}) {
         { method: 'POST', body: JSON.stringify({ username, password }) }
       );
       client.token = data.token;
+      if (client.token && saleTills.length) {
+        for (const till of saleTills) {
+          const opened = await client.request('/api/drawer/open', {method:'POST',body:JSON.stringify({till,floatAmount:100})});
+          if (opened.status !== 200) throw new Error(opened.data.error);
+        }
+        saleTills = [];
+      }
       return data;
     },
   };

@@ -1,3 +1,4 @@
+import { getDb } from '../server/db.js';
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { computeSalesSummary, computeBestSellers } from '../server/lib/sales.js';
 import { computeKpis } from '../src/lib/dashboard.ts';
@@ -58,8 +59,16 @@ async function createSale(body) {
       items: [],
       date: new Date().toISOString(),
       ...body,
+      status: body.status === 2 ? 1 : body.status ?? 1,
     }),
   });
+  if (body.status === 2) {
+    const refund = await app.client.request('/api/transactions/'+res.data.id+'/void',{
+      method:'POST',body:JSON.stringify({action:'refund',reason:'Customer return',amount:body.total,cash:body.total,till:1})
+    });
+    expect(refund.status).toBe(200);
+  }
+  if (body.date) getDb().prepare('UPDATE transactions SET date=? WHERE id=?').run(body.date,res.data.id);
   return res.data;
 }
 
@@ -68,7 +77,7 @@ function saleLine(id, name, price, qty, categoryId) {
 }
 
 beforeEach(async () => {
-  app = await bootApp();
+  app = await bootApp({ saleTills: [1] });
   await app.client.login();
 });
 afterEach(async () => {
@@ -323,4 +332,15 @@ describe('computeKpis — UI dashboard maths', () => {
     expect(kpis.marginPct).toBe(0);
     expect(kpis.orders).toBe(0);
   });
+});
+
+test('daily report includes item and order discounts before tax', async () => {
+  await createSale({
+    items: [{ name: 'Tea', price: 100, quantity: 2, discountType: 'percent', discountValue: 10 }],
+    subtotal: 180, discount: 20, total: 160, paid: 160,
+    payment_breakdown: [{ method: 'cash', amount: 160 }],
+  });
+  expect(computeSalesSummary().dailyDiscounts).toEqual([
+    { day: expect.any(String), grossCents: 20000, discountCents: 4000 },
+  ]);
 });

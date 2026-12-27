@@ -19,7 +19,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const isDev = !app.isPackaged;
-const PORT = 8001;
+const demo = isDev && process.argv.includes('--demo');
+if (demo) app.setPath('userData', path.resolve(__dirname, '../.demo'));
+const PORT = demo ? 8012 : 8001;
 
 let mainWindow = null;
 let stopServer = null;
@@ -81,12 +83,21 @@ function createWindow() {
     },
   });
 
-  mainWindow.maximize();
-  mainWindow.show();
-
-  if (isDev) {
-    mainWindow.loadURL('http://127.0.0.1:5173');
+  if (isDev && !demo) {
+    // Vite may still be compiling the renderer when the HTTP server starts.
+    const win = mainWindow;
+    win.loadURL('http://127.0.0.1:5173').then(() => {
+      if (win.isDestroyed()) return;
+      win.maximize();
+      win.show();
+    }).catch((error) => {
+      if (win.isDestroyed()) return;
+      dialog.showErrorBox('Unable to load Store POS', error.message);
+      win.close();
+    });
   } else {
+    mainWindow.maximize();
+    mainWindow.show();
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
@@ -231,6 +242,9 @@ app.whenReady().then(async () => {
     stopServer = await startApiServer(paths);
   } catch (err) {
     console.error('Failed to start API server', err);
+    dialog.showErrorBox('Unable to open Store POS', String(err.message));
+    app.quit();
+    return;
   }
 
   createWindow();

@@ -438,6 +438,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'catalog.importBadFile': 'Could not read that file. Check it has a header row with a "name" column.',
 
     // Sales
+    'sales.h.serial': 'S. No.',
     'sales.h.invoice': 'INVOICE',
     'sales.h.date': 'DATE',
     'sales.h.customer': 'CUSTOMER',
@@ -455,7 +456,6 @@ export const translations: Record<Locale, Record<string, string>> = {
     'sales.viewDetails': 'View details',
     'sales.printReceipt': 'Print receipt',
     'sales.voidSale': 'Void sale',
-    'sales.deleteTransaction': 'Delete transaction',
     'sales.export': 'Export',
     'sales.exportExcel': 'Export to Excel (.xlsx)',
     'sales.exportCsv': 'Export to CSV (.csv)',
@@ -476,13 +476,9 @@ export const translations: Record<Locale, Record<string, string>> = {
     'sales.voidTxDesc':
       'This will refund the sale, restore product inventory, and mark transaction #{id} as voided. This action cannot be undone.',
     'sales.voidSaleAction': 'Void Sale',
-    'sales.deleteTxTitle': 'Delete this transaction?',
-    'sales.deleteTxDesc':
-      'This permanently removes transaction #{id} from the database. This action cannot be undone.',
     'sales.failedLoad': 'Failed to load transactions',
     'sales.voidedSuccess': 'Sale voided successfully',
     'sales.voidFailed': 'Void failed',
-    'sales.deletedSuccess': 'Transaction deleted',
     'sales.generateFailed': 'Failed to generate report',
     'sales.noTransactions': 'No transactions to export',
     'sales.exportFailed': 'Export failed',
@@ -1126,6 +1122,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'catalog.importBadFile': 'فائل نہیں پڑھی جا سکی۔ یقینی بنائیں کہ پہلی قطار میں "name" کالم ہے۔',
 
     // Sales
+    'sales.h.serial': 'شمار',
     'sales.h.invoice': 'رسید',
     'sales.h.date': 'تاریخ',
     'sales.h.customer': 'کسٹمر',
@@ -1143,7 +1140,6 @@ export const translations: Record<Locale, Record<string, string>> = {
     'sales.viewDetails': 'تفصیلات دیکھیں',
     'sales.printReceipt': 'رسید پرنٹ کریں',
     'sales.voidSale': 'فروخت منسوخ کریں',
-    'sales.deleteTransaction': 'ٹرانزیکشن حذف کریں',
     'sales.export': 'ایکسپورٹ',
     'sales.exportExcel': 'ایکسل (.xlsx) میں ایکسپورٹ کریں',
     'sales.exportCsv': 'CSV (.csv) میں ایکسپورٹ کریں',
@@ -1164,13 +1160,9 @@ export const translations: Record<Locale, Record<string, string>> = {
     'sales.voidTxDesc':
       'یہ فروخت واپس کرے گا، پروڈکٹ اسٹاک بحال کرے گا، اور ٹرانزیکشن #{id} کو منسوخ شدہ نشان زد کرے گا۔ یہ کارروائی واپس نہیں ہو سکتی۔',
     'sales.voidSaleAction': 'فروخت منسوخ کریں',
-    'sales.deleteTxTitle': 'کیا یہ ٹرانزیکشن حذف کریں؟',
-    'sales.deleteTxDesc':
-      'یہ ٹرانزیکشن #{id} کو ڈیٹابیس سے مستقل طور پر حذف کر دے گا۔ یہ کارروائی واپس نہیں ہو سکتی۔',
     'sales.failedLoad': 'ٹرانزیکشنز لوڈ نہیں ہو سکیں',
     'sales.voidedSuccess': 'فروخت کامیابی سے منسوخ ہو گئی',
     'sales.voidFailed': 'منسوخی ناکام رہی',
-    'sales.deletedSuccess': 'ٹرانزیکشن حذف ہو گئی',
     'sales.generateFailed': 'رپورٹ نہیں بن سکی',
     'sales.noTransactions': 'ایکسپورٹ کے لیے کوئی ٹرانزیکشن نہیں',
     'sales.exportFailed': 'ایکسپورٹ ناکام رہا',

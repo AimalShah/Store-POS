@@ -2,6 +2,7 @@
 
 import {
   useLegacyTable as useTable,
+  legacyCreateColumnHelper as createColumnHelper,
   getCoreRowModel,
   getSortedRowModel,
   getFilteredRowModel,
@@ -9,10 +10,9 @@ import {
 } from "@tanstack/react-table/legacy";
 import { flexRender } from "@tanstack/react-table";
 import {
-  createColumnHelper,
   SortingState,
   ColumnFiltersState,
-  VisibilityState,
+  ColumnVisibilityState,
   PaginationState,
   RowSelectionState,
 } from "@tanstack/table-core";
@@ -46,7 +46,16 @@ import { CalendarIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLocale } from "@/i18n/LocaleContext";
 
-interface ColumnDef<TData> {
+import type { TableFeatures, RowData, CellData } from '@tanstack/table-core';
+declare module '@tanstack/table-core' {
+  interface ColumnMeta<TFeatures extends TableFeatures,TData extends RowData,TValue extends CellData> {
+    align?: 'left' | 'center' | 'right';
+    className?: string;
+    headerClassName?: string;
+  }
+}
+
+export interface ColumnDef<TData> {
   id: string;
   header: string;
   accessorKey?: keyof TData;
@@ -68,6 +77,7 @@ interface DataTableProps<TData> {
   searchKey?: string;
   searchPlaceholder?: string;
   pageSize?: number;
+  rowNumberHeader?: string;
   showSearch?: boolean;
   showPagination?: boolean;
   showColumnVisibility?: boolean;
@@ -93,6 +103,7 @@ export function DataTable<TData extends Record<string, unknown>>({
   searchKey,
   searchPlaceholder,
   pageSize: initialPageSize = 12,
+  rowNumberHeader,
   showSearch = true,
   showPagination = true,
   showColumnVisibility = true,
@@ -118,7 +129,7 @@ export function DataTable<TData extends Record<string, unknown>>({
 
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: initialPageSize,
@@ -135,18 +146,35 @@ export function DataTable<TData extends Record<string, unknown>>({
 
   const columns = useMemo(() => {
     const baseColumns = userColumns.map((col) =>
-      columnHelper.accessor(col.accessorKey as string, {
+      columnHelper.accessor((row: TData): unknown => row[col.accessorKey ?? col.id], {
         id: col.id,
         header: col.header,
         cell: col.cell
           ? (info) => flexRender(col.cell!(info), info)
           : (info) => flexRender(info.column.columnDef.id, info),
         enableSorting: col.enableSorting ?? true,
-        enableFiltering: col.enableFiltering ?? false,
-        filterFn: col.filterFn,
+        enableColumnFilter: col.enableFiltering ?? false,
+        filterFn: col.filterFn ? (row,id,value)=>col.filterFn!(row.original,id,value) : undefined,
         meta: col.meta,
       })
     );
+
+    const numberedColumns = rowNumberHeader
+      ? [
+          columnHelper.display({
+            id: "rowNumber",
+            header: rowNumberHeader,
+            enableSorting: false,
+            enableColumnFilter: false,
+            cell: ({ table, row }) => {
+              const { pageIndex, pageSize } = pagination;
+              return pageIndex * pageSize + table.getRowModel().rows.indexOf(row) + 1;
+            },
+            meta: { className: "w-12 tabular-nums text-muted-foreground" },
+          }),
+          ...baseColumns,
+        ]
+      : baseColumns;
 
     if (showRowSelection) {
       return [
@@ -166,15 +194,15 @@ export function DataTable<TData extends Record<string, unknown>>({
               aria-label={t('dt.selectRow', { id: getRowId(row.original) })}
             />,
           enableSorting: false,
-          enableFiltering: false,
+          enableColumnFilter: false,
           size: 40,
           meta: { align: "center" },
         }),
-        ...baseColumns,
+        ...numberedColumns,
       ];
     }
-    return baseColumns;
-  }, [userColumns, columnHelper, showRowSelection, getRowId]);
+    return numberedColumns;
+  }, [userColumns, columnHelper, showRowSelection, getRowId, rowNumberHeader, pagination]);
 
   const table = useTable({
     data,
@@ -205,7 +233,7 @@ export function DataTable<TData extends Record<string, unknown>>({
 
   useEffect(() => {
     if (onRowSelect) {
-      const ids = Array.from(rowSelection.keys());
+      const ids = Object.keys(rowSelection).filter(id=>rowSelection[id]);
       onRowSelect(ids);
     }
   }, [rowSelection, onRowSelect]);
@@ -221,7 +249,7 @@ export function DataTable<TData extends Record<string, unknown>>({
 
   const handleSort = (columnId: string) => {
     const column = table.getColumn(columnId);
-    if (!column.getCanSort()) return;
+    if (!column?.getCanSort()) return;
     const currentSort = sorting.find((s) => s.id === columnId);
     if (currentSort) {
       setSorting((prev) =>
@@ -234,7 +262,7 @@ export function DataTable<TData extends Record<string, unknown>>({
 
   const renderSortIcon = (columnId: string) => {
     const column = table.getColumn(columnId);
-    if (!column.getCanSort()) return null;
+    if (!column?.getCanSort()) return null;
     const currentSort = sorting.find((s) => s.id === columnId);
     if (currentSort) {
       return currentSort.desc ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />;
@@ -261,13 +289,11 @@ export function DataTable<TData extends Record<string, unknown>>({
 
         {dateRangeFilter !== undefined && onDateRangeChange && (
           <Popover open={!!dateRangeFilter} onOpenChange={(open) => !open && onDateRangeChange(null)}>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 gap-2 font-normal text-foreground w-[280px] justify-start">
+            <PopoverTrigger render={<Button variant="outline" size="sm" className="h-9 gap-2 font-normal text-foreground w-[280px] justify-start">
                 <CalendarIcon className="size-4 text-muted-foreground" />
                 <span>{dateRangeFilter ? `${dateRangeFilter.start} → ${dateRangeFilter.end}` : dateRangePlaceholder}</span>
                 <ChevronDown className="size-3.5 text-muted-foreground" />
-              </Button>
-            </PopoverTrigger>
+              </Button>} />
             <PopoverContent align="start" className="w-auto p-3">
               <CalendarIcon className="size-4" />
             </PopoverContent>
@@ -278,12 +304,10 @@ export function DataTable<TData extends Record<string, unknown>>({
 
         {showColumnVisibility && (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 gap-2 ml-auto">
+            <DropdownMenuTrigger render={<Button variant="outline" size="sm" className="h-9 gap-2 ml-auto">
                 <Columns3 className="size-4 text-muted-foreground" />
                 <span>{t('dt.columns')}</span>
-              </Button>
-            </DropdownMenuTrigger>
+              </Button>} />
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuLabel className="text-xs">{t('dt.toggleColumns')}</DropdownMenuLabel>
               <DropdownMenuSeparator />
@@ -296,7 +320,7 @@ export function DataTable<TData extends Record<string, unknown>>({
                     checked={col.getIsVisible()}
                     onCheckedChange={(checked) => col.toggleVisibility(!!checked)}
                   >
-                    {col.columnDef.header}
+                    {typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id}
                   </DropdownMenuCheckboxItem>
                 ))}
             </DropdownMenuContent>
@@ -328,7 +352,7 @@ export function DataTable<TData extends Record<string, unknown>>({
                       style={{ width: header.getSize() }}
                     >
                       <div className="flex items-center gap-1">
-                        {flexRender(header.column.columnDef.header, header.getContext(), header.column)}
+                        {flexRender(header.column.columnDef.header, header.getContext())}
                         {header.column.getCanSort() && renderSortIcon(header.column.id)}
                       </div>
                     </TableHead>
@@ -358,7 +382,7 @@ export function DataTable<TData extends Record<string, unknown>>({
                   <TableRow
                     key={row.id}
                     data-state={row.getIsSelected() ? "selected" : undefined}
-                    className={cn("hover:bg-muted/50 transition-colors", row.original.__rowClassName)}
+                    className={cn("hover:bg-muted/50 transition-colors", typeof row.original.__rowClassName === "string" && row.original.__rowClassName)}
                   >
                     {row.getVisibleCells().map((cell) => (
                         <TableCell
@@ -385,8 +409,8 @@ export function DataTable<TData extends Record<string, unknown>>({
             <div>
               {t('dt.showing', {
                 from: table.getRowModel().rows.length > 0 ? pagination.pageIndex * pagination.pageSize + 1 : 0,
-                to: Math.min((pagination.pageIndex + 1) * pagination.pageSize, table.getRowModel().rows.length),
-                total: table.getRowModel().rows.length,
+                to: Math.min((pagination.pageIndex + 1) * pagination.pageSize, table.getFilteredRowModel().rows.length),
+                total: table.getFilteredRowModel().rows.length,
               })}
             </div>
 

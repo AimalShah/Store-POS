@@ -62,6 +62,8 @@ router.post('/settings', requireAdmin, asyncHandler(async (req, res) => {
   const existing = db.prepare('SELECT * FROM printer_settings WHERE id = 1').get();
 
   const payload = {
+    receipt_ascii: Number(!!(body.receiptAscii ?? existing?.receipt_ascii ?? true)),
+    kot_ascii: Number(!!(body.kotAscii ?? existing?.kot_ascii ?? true)),
     interface: body.interface ?? existing?.interface ?? '',
     usb_device: body.usbDevice ?? existing?.usb_device ?? '',
     network_host: body.networkHost ?? existing?.network_host ?? '',
@@ -81,7 +83,7 @@ router.post('/settings', requireAdmin, asyncHandler(async (req, res) => {
       `UPDATE printer_settings SET
         interface = ?, usb_device = ?, network_host = ?, network_port = ?, width = ?,
         kot_interface = ?, kot_usb_device = ?, kot_network_host = ?, kot_network_port = ?,
-        kot_width = ?, auto_print_kot = ?
+        kot_width = ?, auto_print_kot = ?, receipt_ascii = ?, kot_ascii = ?
        WHERE id = 1`
     ).run(
       payload.interface,
@@ -94,14 +96,14 @@ router.post('/settings', requireAdmin, asyncHandler(async (req, res) => {
       payload.kot_network_host,
       payload.kot_network_port,
       payload.kot_width,
-      payload.auto_print_kot
+      payload.auto_print_kot, payload.receipt_ascii, payload.kot_ascii
     );
   } else {
     db.prepare(
       `INSERT INTO printer_settings (
         id, interface, usb_device, network_host, network_port, width,
-        kot_interface, kot_usb_device, kot_network_host, kot_network_port, kot_width, auto_print_kot
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        kot_interface, kot_usb_device, kot_network_host, kot_network_port, kot_width, auto_print_kot, receipt_ascii, kot_ascii
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       payload.interface,
       payload.usb_device,
@@ -113,7 +115,7 @@ router.post('/settings', requireAdmin, asyncHandler(async (req, res) => {
       payload.kot_network_host,
       payload.kot_network_port,
       payload.kot_width,
-      payload.auto_print_kot
+      payload.auto_print_kot, payload.receipt_ascii, payload.kot_ascii
     );
   }
 

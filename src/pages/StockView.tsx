@@ -668,15 +668,13 @@ export default function StockView({
         const outOfStock = i.balance <= 0;
         return (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
+            <DropdownMenuTrigger render={<Button
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('stock.actionsFor', { name: i.name })}
               >
                 <EllipsisVertical className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
+              </Button>} />
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={() => openDeduct(i, 'usage')}>
                 <Utensils className="size-4" /> {t('stock.markUsed')}

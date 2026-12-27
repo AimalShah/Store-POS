@@ -248,6 +248,7 @@ try {
       }
 
       const id = parseInt(body.id, 10);
+      const previous = db.prepare("SELECT name,price,cost,hot FROM products WHERE id=?").get(id);
       const { categoryId, categoryName } = resolveSection();
 
       db.prepare(
@@ -281,7 +282,7 @@ try {
 
       const updatedRow = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
       const authUser = req.user || {};
-      auditLog(db, authUser.id || 0, authUser.fullname || 'Unknown', 'update', 'product', id, { id }, updatedRow);
+      auditLog(db, authUser.id || 0, authUser.fullname || 'Unknown', 'update', 'product', id, previous, updatedRow);
       res.sendStatus(200);
     }
   ));

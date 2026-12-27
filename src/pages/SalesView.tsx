@@ -1,3 +1,5 @@
+import { saleActivity, cashPart, tenders, orderNumber, dailyTotals, shopDay, invoiceDiscount, paidDiscounts, discountRate } from '../lib/saleActivity';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
@@ -14,7 +16,6 @@ import {
   MoreHorizontal,
   Printer,
   Search,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -26,13 +27,7 @@ import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
 import { Checkbox } from '../components/ui/checkbox';
 import { Card, CardContent } from '../components/ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -42,16 +37,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from '../components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -59,11 +47,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '../components/ui/alert-dialog';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import { Skeleton } from '../components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 import { printReportPdf } from '../lib/printing';
@@ -84,9 +68,6 @@ type Props = {
   initialUserId?: number;
   initialVoidFilter?: boolean;
 };
-
-type DatePreset = 'today' | 'yesterday' | '7d' | '30d' | 'month' | 'all' | 'custom';
-type SortOption = 'newest' | 'oldest' | 'highest' | 'lowest';
 
 function formatTxDate(dateStr: string, locale: Locale) {
   const d = new Date(dateStr);
@@ -144,7 +125,14 @@ function getStatusBadge(status: number, t: (key: string, vars?: Record<string, s
   );
 }
 
-export default function SalesView({ symbol, settings, onClose, initialStatus = 'all', initialUserId = 0, initialVoidFilter = false }: Props) {
+export default function SalesView({
+  symbol,
+  settings,
+  onClose,
+  initialStatus = 'all',
+  initialUserId = 0,
+  initialVoidFilter = false,
+}: Props) {
   const { t, locale } = useLocale();
   const [rows, setRows] = useState<Transaction[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -154,15 +142,16 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
   // Filters
   const [userId, setUserId] = useState<string>(String(initialUserId));
   const [status, setStatus] = useState<string>(initialVoidFilter ? '2' : initialStatus);
-  const [datePreset, setDatePreset] = useState<DatePreset>('today');
-  const [customStart, setCustomStart] = useState<string>('');
-  const [customEnd, setCustomEnd] = useState<string>('');
-  const [dateValue, setDateValue] = useState<PickerValue>({ preset: 'today', range: buildDateRange('today') });
+  const [dateValue, setDateValue] = useState<PickerValue>({
+    preset: 'today',
+    range: buildDateRange('today'),
+  });
 
   // Modals
   const [invoice, setInvoice] = useState<Transaction | null>(null);
+  const [reason, setReason] = useState('');
+  const [action, setAction] = useState('');
   const [voidTx, setVoidTx] = useState<Transaction | null>(null);
-  const [deleteTx, setDeleteTx] = useState<Transaction | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   const loadData = async () => {
@@ -170,15 +159,10 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
     setLoading(true);
     try {
       const [allTx, allUsers] = await Promise.all([
-        api.getAllTransactions().catch(async () => {
-          const now = new Date();
-          const start = new Date(now.getFullYear(), 0, 1).toISOString();
-          const end = new Date(now.getFullYear() + 1, 0, 1).toISOString();
-          return api.getByDate({ start, end, user: 0, till: 0, status: 1 });
-        }),
+        api.getAllTransactions(),
         api.getUsers().catch(() => [] as User[]),
       ]);
-      setRows(allTx);
+      setRows(saleActivity(allTx));
       setUsers(allUsers);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('sales.failedLoad'));
@@ -189,6 +173,13 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
 
   useEffect(() => {
     void loadData();
+    const timer = setInterval(() => {
+      setDateValue((current) => {
+        if (current.preset === 'custom' || current.range.end >= new Date().toISOString()) return current;
+        return { preset: current.preset, range: buildDateRange(current.preset) };
+      });
+    }, 30000);
+    return () => clearInterval(timer);
   }, []);
 
   // Handle Void
@@ -196,8 +187,17 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
     if (!voidTx) return;
     setActionLoading(true);
     try {
-      await api.request(`/api/transactions/${voidTx.id}/void`, { method: 'POST' });
-      toast.success(t('sales.voidedSuccess'));
+      await api.request(`/transactions/${voidTx.id}/void`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          reason,
+          till: settings?.till || 1,
+          cash: cashPart(voidTx),
+          amount: voidTx.total,
+        }),
+      });
+      toast.success(action === 'refund' ? 'Refund recorded' : 'Order cancelled');
       setVoidTx(null);
       await loadData();
     } catch (err) {
@@ -206,26 +206,6 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
       setActionLoading(false);
     }
   };
-
-  // Handle Delete
-  const confirmDelete = async () => {
-    if (!deleteTx) return;
-    setActionLoading(true);
-    try {
-      await api.deleteTransaction(deleteTx.id);
-      toast.success(t('sales.deletedSuccess'));
-      setDeleteTx(null);
-      await loadData();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('common.deleteFailed'));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  // Filter rows - now done by TanStack Table, but we need to apply server-side filters
-  // For now, we'll do client-side filtering via the table's global filter and column filters
-  // The DataTable handles sorting, pagination, global search
 
   const filteredRows = useMemo(() => {
     let list = [...rows];
@@ -238,319 +218,293 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
     // Status filter
     if (status !== 'all') {
       const sNum = parseInt(status, 10);
-      list = list.filter((r) => r.status === sNum);
+      list = list.filter((r) => (r.refunded ? (r.payout ? sNum === 2 : sNum === 1) : r.status === sNum));
     }
 
-    // Date filter
-    const now = new Date();
-    if (datePreset === 'today') {
-      const todayStr = now.toDateString();
-      list = list.filter((r) => new Date(r.date).toDateString() === todayStr);
-    } else if (datePreset === 'yesterday') {
-      const yesterday = new Date(now);
-      yesterday.setDate(yesterday.getDate() - 1);
-      const yestStr = yesterday.toDateString();
-      list = list.filter((r) => new Date(r.date).toDateString() === yestStr);
-    } else if (datePreset === '7d') {
-      const cutoff = new Date(now);
-      cutoff.setDate(cutoff.getDate() - 7);
-      list = list.filter((r) => new Date(r.date) >= cutoff);
-    } else if (datePreset === '30d') {
-      const cutoff = new Date(now);
-      cutoff.setDate(cutoff.getDate() - 30);
-      list = list.filter((r) => new Date(r.date) >= cutoff);
-    } else if (datePreset === 'month') {
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      list = list.filter((r) => new Date(r.date) >= startOfMonth);
-    } else if (datePreset === '90d') {
-      const cutoff = new Date(now);
-      cutoff.setDate(cutoff.getDate() - 90);
-      list = list.filter((r) => new Date(r.date) >= cutoff);
-    } else if (datePreset === 'custom' && customStart) {
-      const start = new Date(customStart);
-      const end = customEnd ? new Date(customEnd) : new Date();
-      end.setHours(23, 59, 59, 999);
-      list = list.filter((r) => {
-        const d = new Date(r.date);
-        return d >= start && d <= end;
-      });
-    }
+    const { start, end } = dateValue.range;
+    return list.filter((r) => r.date >= start && r.date <= end);
+  }, [rows, userId, status, dateValue]);
 
-    return list;
-  }, [rows, userId, status, datePreset, customStart, customEnd]);
-
-  // Metrics summary
-  const summary = useMemo(() => {
-    const paidTxs = filteredRows.filter((r) => r.status === 1);
-    const total = paidTxs.reduce((sum, r) => sum + Number(r.total || 0), 0);
-    const count = filteredRows.length;
-    const average = paidTxs.length > 0 ? total / paidTxs.length : 0;
-
-    const methodAmounts: Record<string, number> = {};
-    for (const r of paidTxs) {
-      if (r.payment_breakdown && r.payment_breakdown.length > 0) {
-        for (const line of r.payment_breakdown) {
-          const m = (line.method || 'cash').toLowerCase();
-          methodAmounts[m] = (methodAmounts[m] || 0) + Number(line.amount || 0);
-        }
-      } else {
-        const m = r.payment_type === 2 ? 'card' : r.payment_type === 3 ? 'upi' : 'cash';
-        methodAmounts[m] = (methodAmounts[m] || 0) + Number(r.paid || r.total || 0);
+  // Keep one row per receipt for same-day refunds. Totals and exports retain both entries.
+  const displayRows = useMemo(() => {
+    const originals = new Map(filteredRows.filter((r) => !r.payout).map((r) => [r.id, shopDay(r.date)]));
+    return filteredRows.filter((r) => !r.payout || originals.get(-r.id) !== shopDay(r.date));
+  }, [filteredRows]);
+  const discounts = useMemo(() => paidDiscounts(filteredRows), [filteredRows]);
+  const days = useMemo(() => dailyTotals(filteredRows), [filteredRows]);
+  const summary = useMemo(
+    () =>
+      days.reduce(
+        (sum, [, day]) => ({
+          net: sum.net + day.net,
+          cash: sum.cash + day.cash,
+          refunds: sum.refunds + day.refunds,
+          count: sum.count + day.count,
+        }),
+        { net: 0, cash: 0, refunds: 0, count: 0 },
+      ),
+    [days],
+  );
+  const duplicates = useMemo(() => {
+    const seen = new Set<string>(),
+      repeated = new Set<string>();
+    for (const r of rows)
+      if (r.ref_number && !r.payout && r.status !== 0) {
+        if (seen.has(r.ref_number)) repeated.add(r.ref_number);
+        seen.add(r.ref_number);
       }
-    }
-
-    const totalMethodAmount = Object.values(methodAmounts).reduce((a, b) => a + b, 0) || total || 1;
-    const sortedMethods = Object.entries(methodAmounts)
-      .sort((a, b) => b[1] - a[1])
-      .map(([method, amount]) => ({
-        name: method.charAt(0).toUpperCase() + method.slice(1),
-        pct: Math.round((amount / totalMethodAmount) * 100),
-      }));
-
-    const topMethod = sortedMethods[0] || { name: t('common.cash'), pct: 0 };
-    const otherMethods = sortedMethods.slice(1);
-    const splitText = otherMethods.length > 0
-      ? otherMethods.map((m) => `${m.name} ${m.pct}%`).join(' · ')
-      : t('sales.cardUpiFallback');
-
-    return {
-      total,
-      count,
-      average,
-      topMethodLabel: topMethod.name,
-      topMethodPct: topMethod.pct,
-      splitText,
-    };
-  }, [filteredRows, t]);
+    return repeated;
+  }, [rows]);
 
   // Column definitions for DataTable
-  const columns = useMemo<ColumnDef<Transaction>[]>(() => [
-    {
-      id: 'invoice',
-      header: t('sales.h.invoice'),
-      accessorKey: 'id',
-      cell: ({ row }) => {
-        const r = row.original;
-        return (
-          <div>
-            <div className="font-semibold text-foreground text-sm leading-tight">
-              {r.ref_number || `INV-${r.id}`}
+  const columns = useMemo<ColumnDef<Transaction>[]>(
+    () => [
+      {
+        id: 'invoice',
+        header: 'Order / invoice',
+        accessorKey: 'ref_number',
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div>
+              <div className="font-semibold text-foreground text-sm leading-tight">
+                {r.status === 0 ? 'Held' : '#' + orderNumber(r)}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {r.ref_number || 'Record ' + Math.abs(r.id)}
+              </div>
+              {duplicates.has(r.ref_number) && (
+                <Badge variant="destructive">Duplicate · Record {Math.abs(r.id)}</Badge>
+              )}
             </div>
-            <div className="text-xs text-muted-foreground mt-0.5 font-mono">
-              #{r.id}
-            </div>
-          </div>
-        );
+          );
+        },
+        meta: { align: 'left' },
       },
-      meta: { align: 'left' },
-    },
-    {
-      id: 'date',
-      header: t('sales.h.date'),
-      accessorKey: 'date',
-      cell: ({ row }) => {
-        const { day, time } = formatTxDate(row.original.date, locale);
-        return (
-          <div>
-            <div className="text-sm font-medium text-foreground leading-tight">{day}</div>
-            <div className="text-xs text-muted-foreground mt-0.5">{time}</div>
-          </div>
-        );
+      {
+        id: 'date',
+        header: t('sales.h.date'),
+        accessorKey: 'date',
+        cell: ({ row }) => {
+          const { day, time } = formatTxDate(row.original.date, locale);
+          return (
+            <div>
+              <div className="text-sm font-medium text-foreground leading-tight">{day}</div>
+              <div className="text-xs text-muted-foreground mt-0.5">{time}</div>
+            </div>
+          );
+        },
+        meta: { align: 'left' },
       },
-      meta: { align: 'left' },
-    },
-    {
-      id: 'customer',
-      header: t('sales.h.customer'),
-      accessorKey: 'customer_name',
-      cell: ({ row }) => {
-        const r = row.original;
-        return (
-          <div>
-            <div className="font-semibold text-foreground text-sm leading-tight">
-              {r.customer_name || t('common.walkinCustomer')}
+      {
+        id: 'customer',
+        header: t('sales.h.customer'),
+        accessorKey: 'customer_name',
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div>
+              <div className="font-semibold text-foreground text-sm leading-tight">
+                {r.customer_name || t('common.walkinCustomer')}
+              </div>
+              <div className="text-xs text-muted-foreground mt-0.5 capitalize">
+                {r.fulfillment || t('common.walkin')}
+              </div>
             </div>
-            <div className="text-xs text-muted-foreground mt-0.5 capitalize">
-              {r.fulfillment || t('common.walkin')}
-            </div>
-          </div>
-        );
+          );
+        },
+        meta: { align: 'left' },
       },
-      meta: { align: 'left' },
-    },
-    {
-      id: 'cashier',
-      header: t('sales.h.staff'),
-      accessorKey: 'user',
-      cell: ({ row }) => {
-        const r = row.original;
-        return (
-          <div>
-            <div className="text-sm font-medium text-foreground leading-tight">
-              {r.user || t('sales.trimmed')}
+      {
+        id: 'cashier',
+        header: t('sales.h.staff'),
+        accessorKey: 'user',
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div>
+              <div className="text-sm font-medium text-foreground leading-tight">
+                {r.user || t('sales.trimmed')}
+              </div>
+              <div className="text-xs text-muted-foreground mt-0.5">
+                {t('sales.tillLabel', { till: r.till || 1 })}
+              </div>
             </div>
-            <div className="text-xs text-muted-foreground mt-0.5">
-              {t('sales.tillLabel', { till: r.till || 1 })}
-            </div>
-          </div>
-        );
+          );
+        },
+        meta: { align: 'left' },
       },
-      meta: { align: 'left' },
-    },
-    {
-      id: 'order',
-      header: t('sales.h.order'),
-      accessorKey: 'fulfillment',
-      cell: ({ row }) => (
-        <span className="text-sm capitalize text-muted-foreground">
-          {row.original.fulfillment || t('common.walkin')}
-        </span>
-      ),
-      meta: { align: 'left' },
-    },
-    {
-      id: 'items',
-      header: t('sales.h.items'),
-      accessorKey: 'id',
-      cell: ({ row }) => (
-        <span className="text-sm font-medium text-foreground">
-          {getItemCount(row.original)}
-        </span>
-      ),
-      meta: { align: 'center' },
-    },
-    {
-      id: 'total',
-      header: t('common.total'),
-      accessorKey: 'total',
-      cell: ({ row }) => (
-        <span className="text-sm font-bold text-foreground">
-          {symbol}{Number(row.original.total || 0).toFixed(2)}
-        </span>
-      ),
-      meta: { align: 'right' },
-    },
-    {
-      id: 'payment',
-      header: t('sales.h.payment'),
-      accessorKey: 'payment_type',
-      cell: ({ row }) => {
-        const r = row.original;
-        return (
-          <div>
-            <div className="text-sm font-medium text-foreground leading-tight">
-              {getPaymentInfo(r)}
-            </div>
-            <div className="text-xs text-muted-foreground mt-0.5">
-              {t('sales.paidSuffix', { amount: `${symbol}${Number(r.paid || 0).toFixed(2)}` })}
-            </div>
-          </div>
-        );
+      {
+        id: 'order',
+        header: 'Fulfillment',
+        accessorKey: 'fulfillment',
+        cell: ({ row }) => (
+          <span className="text-sm capitalize text-muted-foreground">
+            {row.original.fulfillment || t('common.walkin')}
+          </span>
+        ),
+        meta: { align: 'left' },
       },
-      meta: { align: 'left' },
-    },
-    {
-      id: 'status',
-      header: t('sales.h.status'),
-      accessorKey: 'status',
-      cell: ({ row }) => getStatusBadge(row.original.status, t),
-      meta: { align: 'left' },
-    },
-    {
-      id: 'actions',
-      header: t('sales.h.actions'),
-      accessorKey: 'id',
-      cell: ({ row }) => {
-        const r = row.original;
-        return (
-          <div className="flex items-center justify-end gap-1">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-8 rounded-md"
-                  aria-label={t('sales.viewInvoice')}
-                  onClick={() => setInvoice(r)}
-                >
-                  <Eye className="size-3.5 text-muted-foreground" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t('sales.viewInvoice')}</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-8 rounded-md"
-                  aria-label={t('sales.printInvoice')}
-                  onClick={() =>
-                    printReportPdf(buildInvoicePdf({ settings, tx: r }))
+      {
+        id: 'items',
+        header: t('sales.h.items'),
+        accessorKey: 'id',
+        cell: ({ row }) => (
+          <span className="text-sm font-medium text-foreground">{getItemCount(row.original)}</span>
+        ),
+        meta: { align: 'center' },
+      },
+      {
+        id: 'total',
+        header: t('common.total'),
+        accessorKey: 'total',
+        cell: ({ row }) => {
+          const tx = row.original;
+          const discount = !tx.payout && invoiceDiscount(tx);
+          return (
+            <div className="flex flex-col items-end gap-1">
+              <span className="text-sm font-bold text-foreground">
+                {symbol}{Number(tx.total || 0).toFixed(2)}
+              </span>
+              {discount && discount.discountCents > 0 && (
+                <Badge variant="secondary" className="text-xs tabular-nums">
+                  {t('inv.discount')} {symbol} {(discount.discountCents / 100).toFixed(2)} · {discountRate(discount)}%
+                </Badge>
+              )}
+            </div>
+          );
+        },
+        meta: { align: 'right' },
+      },
+      {
+        id: 'payment',
+        header: t('sales.h.payment'),
+        accessorKey: 'payment_type',
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div>
+              <div className="text-sm font-medium text-foreground leading-tight">{getPaymentInfo(r)}</div>
+              <div className="text-xs text-muted-foreground mt-0.5">
+                {r.payout
+                  ? 'Returned'
+                  : r.refunded && r.reversed_at
+                    ? 'Refunded ' + shopDay(r.reversed_at)
+                    : r.status === 0
+                      ? 'Unpaid'
+                      : t('sales.paidSuffix', { amount: `${symbol}${Number(r.paid || 0).toFixed(2)}` })}
+              </div>
+            </div>
+          );
+        },
+        meta: { align: 'left' },
+      },
+      {
+        id: 'status',
+        header: t('sales.h.status'),
+        accessorKey: 'status',
+        cell: ({ row }) =>
+          row.original.refunded ? (
+            <Badge variant={row.original.payout ? 'destructive' : 'outline'}>
+              {row.original.payout ? 'Refund' : 'Refunded'}
+            </Badge>
+          ) : (
+            getStatusBadge(row.original.status, t)
+          ),
+        meta: { align: 'left' },
+      },
+      {
+        id: 'actions',
+        header: t('sales.h.actions'),
+        accessorKey: 'id',
+        cell: ({ row }) => {
+          const r = row.original;
+          if (r.payout) return <span>Returned to customer</span>;
+          return (
+            <div className="flex items-center justify-end gap-1">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="size-8 rounded-md"
+                      aria-label={t('sales.viewInvoice')}
+                      onClick={() => setInvoice(r)}
+                    >
+                      <Eye className="size-3.5 text-muted-foreground" />
+                    </Button>
                   }
-                >
-                  <Printer className="size-3.5 text-muted-foreground" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t('sales.printInvoice')}</TooltipContent>
-            </Tooltip>
+                />
+                <TooltipContent>{t('sales.viewInvoice')}</TooltipContent>
+              </Tooltip>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-8 rounded-md"
-                  aria-label={t('sales.moreActions')}
-                >
-                  <MoreHorizontal className="size-3.5 text-muted-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => setInvoice(r)}>
-                  <Eye className="size-4 mr-2" /> {t('sales.viewDetails')}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() =>
-                    printReportPdf(buildInvoicePdf({ settings, tx: r }))
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="size-8 rounded-md"
+                      aria-label={t('sales.printInvoice')}
+                      onClick={() => printReportPdf(buildInvoicePdf({ settings, tx: r }))}
+                    >
+                      <Printer className="size-3.5 text-muted-foreground" />
+                    </Button>
                   }
-                >
-                  <Printer className="size-4 mr-2" /> {t('sales.printReceipt')}
-                </DropdownMenuItem>
-                {r.status === 1 && (
-                  <DropdownMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onClick={() => setVoidTx(r)}
-                  >
-                    <Ban className="size-4 mr-2" /> {t('sales.voidSale')}
+                />
+                <TooltipContent>{t('sales.printInvoice')}</TooltipContent>
+              </Tooltip>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="size-8 rounded-md"
+                      aria-label={t('sales.moreActions')}
+                    >
+                      <MoreHorizontal className="size-3.5 text-muted-foreground" />
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onClick={() => setInvoice(r)}>
+                    <Eye className="size-4 mr-2" /> {t('sales.viewDetails')}
                   </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-destructive focus:text-destructive"
-                  onClick={() => setDeleteTx(r)}
-                >
-                  <Trash2 className="size-4 mr-2" /> {t('sales.deleteTransaction')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        );
+                  <DropdownMenuItem onClick={() => printReportPdf(buildInvoicePdf({ settings, tx: r }))}>
+                    <Printer className="size-4 mr-2" /> {t('sales.printReceipt')}
+                  </DropdownMenuItem>
+                  {r.status === 1 && (
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onClick={() => {
+                        setReason('');
+                        setAction('');
+                        setVoidTx(r);
+                      }}
+                    >
+                      <Ban className="size-4 mr-2" /> Refund or cancel
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          );
+        },
+        enableSorting: false,
+        enableFiltering: false,
+        meta: { align: 'right', className: 'pr-4' },
       },
-      enableSorting: false,
-      enableFiltering: false,
-      meta: { align: 'right', className: 'pr-4' },
-    },
-  ], [symbol, settings, t, locale]);
+    ],
+    [symbol, settings, t, locale, duplicates],
+  );
 
   // Print handler (defined before toolbar to avoid temporal dead zone)
   const handlePrintReport = async () => {
     try {
-      const r =
-        dateValue.preset === 'custom'
-          ? dateValue.range
-          : buildDateRange(dateValue.preset);
+      const r = dateValue.range;
       const report = await api.getReportSummary({
         start: r.start,
         end: r.end,
@@ -561,7 +515,7 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
           start: r.start,
           end: r.end,
           report,
-        })
+        }),
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('sales.generateFailed'));
@@ -569,15 +523,17 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
   };
 
   // Toolbar for export/print
-  const toolbar = useMemo(() => (
+  const toolbar = (
     <div className="flex items-center gap-2">
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="h-9 gap-2">
-            <Upload className="size-4" />
-            <span>{t('sales.export')}</span>
-          </Button>
-        </DropdownMenuTrigger>
+        <DropdownMenuTrigger
+          render={
+            <Button variant="outline" size="sm" className="h-9 gap-2">
+              <Upload className="size-4" />
+              <span>{t('sales.export')}</span>
+            </Button>
+          }
+        />
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuItem onClick={() => handleExport('xlsx')}>
             <FileSpreadsheet className="size-4 mr-2" /> {t('sales.exportExcel')}
@@ -588,62 +544,89 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-9 gap-2"
-        onClick={handlePrintReport}
-      >
+      <Button variant="outline" size="sm" className="h-9 gap-2" onClick={handlePrintReport}>
         <Printer className="size-4" />
         <span>{t('sales.printReport')}</span>
       </Button>
     </div>
-  ), [t]);
+  );
 
-  // Summary cards
-  const summaryCards = useMemo(() => (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <Card className="shadow-xs">
-        <CardContent className="p-5">
-          <p className="text-xs font-medium text-muted-foreground">{t('sales.totalSales')}</p>
-          <p className="mt-1 text-2xl font-bold tracking-tight text-foreground">
-            {symbol}{summary.total.toFixed(2)}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">{t('sales.acrossFiltered')}</p>
-        </CardContent>
-      </Card>
-
-      <Card className="shadow-xs">
-        <CardContent className="p-5">
-          <p className="text-xs font-medium text-muted-foreground">{t('sales.title')}</p>
-          <p className="mt-1 text-2xl font-bold tracking-tight text-foreground">
-            {summary.count}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">{t('sales.completedOrders')}</p>
-        </CardContent>
-      </Card>
-
-      <Card className="shadow-xs">
-        <CardContent className="p-5">
-          <p className="text-xs font-medium text-muted-foreground">{t('sales.averageOrder')}</p>
-          <p className="mt-1 text-2xl font-bold tracking-tight text-foreground">
-            {symbol}{summary.average.toFixed(2)}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">{t('sales.perTransaction')}</p>
-        </CardContent>
-      </Card>
-
-      <Card className="shadow-xs">
-        <CardContent className="p-5">
-          <p className="text-xs font-medium text-muted-foreground">{t('sales.paymentSplit')}</p>
-          <p className="mt-1 text-2xl font-bold tracking-tight text-foreground">
-            {summary.topMethodLabel} {summary.topMethodPct}%
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">{summary.splitText}</p>
-        </CardContent>
-      </Card>
+  const summaryCards = (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        {Object.entries({
+          'Net sales': summary.net,
+          'Net orders': summary.count,
+          'Cash after refunds': summary.cash,
+          Refunds: summary.refunds,
+        }).map(([label, n]) => (
+          <Card key={label}>
+            <CardContent>
+              <p className="text-muted-foreground">{label}</p>
+              <strong className="text-xl">{label === 'Net orders' ? n : symbol + ' ' + n.toFixed(2)}</strong>
+            </CardContent>
+          </Card>
+        ))}
+        <Card className="col-span-2 lg:col-span-1">
+          <CardContent>
+            <p className="text-muted-foreground">Total discount</p>
+            <strong className="text-xl tabular-nums">
+              {symbol} {(discounts.discountCents / 100).toFixed(2)}
+            </strong>
+            <p className="text-xs text-muted-foreground">
+              {discountRate(discounts)}% of paid sales before discounts and tax
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+      {days.length > 0 && (
+        <Card>
+          <CardContent className="max-h-64 overflow-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  {['Day', 'Net orders', 'Cash', 'Card', 'Mobile', 'Refunds', 'Discount', 'Discount %', 'Net sales'].map((label) => (
+                    <TableHead key={label}>{label}</TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {days.map(([day, d]) => (
+                  <TableRow key={day}>
+                    <TableCell>
+                      <Button
+                        variant="link"
+                        onClick={() =>
+                          setDateValue({
+                            preset: 'custom',
+                            range: {
+                              ...buildDateRange('today', new Date(day + 'T12:00:00')),
+                              preset: 'custom',
+                            },
+                          })
+                        }
+                      >
+                        {day}
+                      </Button>
+                    </TableCell>
+                    <TableCell>{d.count}</TableCell>
+                    {[d.cash, d.card, d.mobile, d.refunds].map((v, i) => (
+                      <TableCell key={i}>
+                        {symbol} {v.toFixed(2)}
+                      </TableCell>
+                    ))}
+                    <TableCell>{symbol} {(d.discountCents / 100).toFixed(2)}</TableCell>
+                    <TableCell>{discountRate(d)}%</TableCell>
+                    <TableCell>{symbol} {d.net.toFixed(2)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
     </div>
-  ), [summary, symbol, t]);
+  );
 
   // Export handlers
   const handleExport = async (format: 'xlsx' | 'csv') => {
@@ -660,7 +643,9 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
     try {
       if (format === 'xlsx') {
         const workbook = buildWorkbook([{ name: 'Sales', rows: exportData }]);
-        const data = Buffer.from(workbook).toString('base64');
+        let binary = '';
+        new Uint8Array(workbook).forEach((b) => (binary += String.fromCharCode(b)));
+        const data = btoa(binary);
         const bridge = getPosBridge();
         await bridge.saveFile({
           defaultName: `sales-export-${dateStamp}.xlsx`,
@@ -693,135 +678,102 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
   };
 
   // Date range selection via the shared DateRangePicker
-  const handleDatePick = (v: PickerValue) => {
-    setDateValue(v);
-    if (v.preset === 'custom') {
-      setDatePreset('custom');
-      setCustomStart(v.range.start.slice(0, 10));
-      setCustomEnd(v.range.end.slice(0, 10));
-    } else {
-      const r = buildDateRange(v.preset);
-      setDatePreset(v.preset);
-      setCustomStart(r.start.slice(0, 10));
-      setCustomEnd(r.end.slice(0, 10));
-    }
-  };
+  const handleDatePick = setDateValue;
 
   // Filter bar additional filters
-  const additionalFilters = useMemo(() => (
-    <>
-      <DateRangePicker value={dateValue} onChange={handleDatePick} />
+  const additionalFilters = useMemo(
+    () => (
+      <>
+        <DateRangePicker value={dateValue} onChange={handleDatePick} />
 
-      {/* Cashier Selector */}
-      <Select
-        value={userId}
-        onValueChange={(val) => {
-          setUserId(val || '0');
-        }}
-      >
-        <SelectTrigger className="w-[160px] h-9">
-          <SelectValue placeholder={t('sales.allCashiers')} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="0">{t('sales.allCashiers')}</SelectItem>
-          {users.map((u) => (
-            <SelectItem key={u.id} value={String(u.id)}>
-              {u.fullname}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        {/* Cashier Selector */}
+        <Select
+          value={userId}
+          onValueChange={(val) => {
+            setUserId(val || '0');
+          }}
+        >
+          <SelectTrigger className="w-[160px] h-9">
+            <SelectValue placeholder={t('sales.allCashiers')} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="0">{t('sales.allCashiers')}</SelectItem>
+            {users.map((u) => (
+              <SelectItem key={u.id} value={String(u.id)}>
+                {u.fullname}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-      {/* Status Selector */}
-      <Select
-        value={status}
-        onValueChange={(val) => {
-          setStatus(val || 'all');
-        }}
-      >
-        <SelectTrigger className="w-[150px] h-9">
-          <SelectValue placeholder={t('sales.allStatuses')} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">{t('sales.allStatuses')}</SelectItem>
-          <SelectItem value="1">{t('sales.status.paid')}</SelectItem>
-          <SelectItem value="0">{t('sales.unpaidHold')}</SelectItem>
-          <SelectItem value="2">{t('sales.status.voided')}</SelectItem>
-        </SelectContent>
-      </Select>
+        {/* Status Selector */}
+        <Select
+          value={status}
+          onValueChange={(val) => {
+            setStatus(val || 'all');
+          }}
+        >
+          <SelectTrigger className="w-[150px] h-9">
+            <SelectValue placeholder={t('sales.allStatuses')} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t('sales.allStatuses')}</SelectItem>
+            <SelectItem value="1">{t('sales.status.paid')}</SelectItem>
+            <SelectItem value="0">{t('sales.unpaidHold')}</SelectItem>
+            <SelectItem value="2">Voids and refunds</SelectItem>
+          </SelectContent>
+        </Select>
 
-      {/* Clear Button */}
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => {
-          setUserId('0');
-          setStatus('all');
-          setDatePreset('today');
-          setCustomStart('');
-          setCustomEnd('');
-          setDateValue({ preset: 'today', range: buildDateRange('today') });
-        }}
-        className="h-9 gap-1.5 text-muted-foreground hover:text-foreground"
-      >
-        <X className="size-4" />
-        <span>{t('payment.clear')}</span>
-      </Button>
-    </>
-  ), [userId, status, datePreset, dateValue, users, t]);
-
-  // Date range trigger
-  const dateTriggerLabel = useMemo(() => {
-    if (datePreset === 'today') {
-      return new Date().toLocaleDateString(uiLocale(locale), { day: 'numeric', month: 'short', year: 'numeric' });
-    }
-    if (datePreset === 'yesterday') {
-      const y = new Date();
-      y.setDate(y.getDate() - 1);
-      return y.toLocaleDateString(uiLocale(locale), { day: 'numeric', month: 'short', year: 'numeric' });
-    }
-    if (datePreset === '7d') return t('daterange.7d');
-    if (datePreset === '30d') return t('daterange.30d');
-    if (datePreset === 'month') return t('daterange.month');
-    if (datePreset === 'custom' && customStart) {
-      return `${customStart} – ${customEnd || t('sales.now')}`;
-    }
-    return t('daterange.all');
-  }, [datePreset, customStart, customEnd, t, locale]);
+        {/* Clear Button */}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setUserId('0');
+            setStatus('all');
+            setDateValue({ preset: 'today', range: buildDateRange('today') });
+          }}
+          className="h-9 gap-1.5 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-4" />
+          <span>{t('payment.clear')}</span>
+        </Button>
+      </>
+    ),
+    [userId, status, dateValue, users, t],
+  );
 
   return (
     <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-foreground">
-            {t('sales.header')}
-          </p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight text-foreground">
-            {t('sales.title')}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t('sales.headerDesc')}
-          </p>
+          <p className="text-xs font-bold uppercase tracking-wider text-foreground">{t('sales.header')}</p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight text-foreground">{t('sales.title')}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t('sales.headerDesc')}</p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {toolbar}
-        </div>
+        <div className="flex items-center gap-2">{toolbar}</div>
       </div>
 
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
       {/* DataTable */}
       <DataTable<Transaction>
+        key={dateValue.range.start + dateValue.range.end + status + userId}
         columns={columns}
-        data={filteredRows}
+        data={displayRows}
+        rowNumberHeader={t('sales.h.serial')}
         keyField="id"
         searchPlaceholder={t('sales.searchPlaceholder')}
         pageSize={12}
         showSearch={true}
         showPagination={true}
         showColumnVisibility={true}
-        showRowSelection={true}
-        selectedIds={[]}
+        showRowSelection={false}
         loading={loading}
         emptyMessage={t('sales.empty')}
         // toolbar={toolbar}
@@ -842,9 +794,7 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
             </Button>
             <Button
               variant="default"
-              onClick={() =>
-                invoice && printReportPdf(buildInvoicePdf({ settings, tx: invoice }))
-              }
+              onClick={() => invoice && printReportPdf(buildInvoicePdf({ settings, tx: invoice }))}
             >
               <Printer className="size-4 mr-1.5" /> {t('till.print')}
             </Button>
@@ -856,44 +806,42 @@ export default function SalesView({ symbol, settings, onClose, initialStatus = '
       <AlertDialog open={!!voidTx} onOpenChange={(open) => !open && setVoidTx(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('sales.voidTxTitle')}</AlertDialogTitle>
+            <AlertDialogTitle>Reverse order {voidTx?.ref_number}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t('sales.voidTxDesc', { id: voidTx?.id ?? 0 })}
+              Only select refund if money is being returned through the original payment methods.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {voidTx && (
+            <p>
+              Till {settings?.till || 1} ·{' '}
+              {tenders(voidTx)
+                .map((p) => p.method + ' ' + symbol + ' ' + Number(p.amount).toFixed(2))
+                .join(' + ')}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant={action === 'refund' ? 'default' : 'outline'} onClick={() => setAction('refund')}>
+              Full refund
+            </Button>
+            <Button variant={action === 'void' ? 'default' : 'outline'} onClick={() => setAction('void')}>
+              Cancel · No cash returned
+            </Button>
+          </div>
+          <Input
+            aria-label="Reason"
+            placeholder="Reason for reversal"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={actionLoading}>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={actionLoading}
+            <Button
+              variant="destructive"
+              disabled={actionLoading || !action || !reason.trim()}
               onClick={confirmVoid}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {actionLoading ? <Loader2 className="size-4 animate-spin mr-1" /> : null}
-              {t('sales.voidSaleAction')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={!!deleteTx} onOpenChange={(open) => !open && setDeleteTx(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('sales.deleteTxTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('sales.deleteTxDesc', { id: deleteTx?.id ?? 0 })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={actionLoading}>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={actionLoading}
-              onClick={confirmDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {actionLoading ? <Loader2 className="size-4 animate-spin mr-1" /> : null}
-              {t('common.delete')}
-            </AlertDialogAction>
+              {action === 'refund' ? 'Confirm refund' : 'Confirm cancellation'}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

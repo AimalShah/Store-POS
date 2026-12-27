@@ -1,3 +1,4 @@
+import { saleActivity } from '../lib/saleActivity';
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -58,7 +59,7 @@ export default function ExportView() {
   const fetchDataset = async (id: DatasetId) => {
     switch (id) {
       case 'sales':
-        return salesRows(await api.getAllTransactions());
+        return salesRows(saleActivity(await api.getAllTransactions()));
       case 'catalog':
         return catalogRows(await api.getProducts());
       case 'customers':

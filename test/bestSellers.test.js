@@ -1,8 +1,9 @@
+import { getDb } from '../server/db.js';
 import { bootApp } from './helpers.js';
 
 let app;
 beforeEach(async () => {
-  app = await bootApp();
+  app = await bootApp({ saleTills: [1, 2] });
   await app.client.login();
 });
 afterEach(async () => {
@@ -39,6 +40,7 @@ async function makeSale({ items, total, date, till = 1 }) {
       date: date || new Date().toISOString(),
     }),
   });
+  if (date) getDb().prepare('UPDATE transactions SET date=? WHERE id=?').run(date,data.id);
   return data;
 }
 

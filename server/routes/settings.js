@@ -15,6 +15,7 @@ import logger from '../logger.js';
 // new" reset; configuration (settings, printer_settings) and accounts
 // (users) always survive.
 const RESET_TABLES = [
+  'drawer_events', 'reversals', 'issued_sales', 'invoice_sequences',
   'transactions',
   'shifts',
   'drawer_sessions',
@@ -182,17 +183,29 @@ export default function settingsRouter(uploadsPath) {
       }
 
       const wipe = db.transaction(() => {
-        for (const table of RESET_TABLES) {
-          db.prepare(`DELETE FROM ${table}`).run();
-        }
-        for (const table of RESET_TABLES) {
-          db.prepare('DELETE FROM sqlite_sequence WHERE name = ?').run(table);
-        }
-        const walkIn = db.prepare("SELECT id FROM customers WHERE name = 'Walk-in Customer'").get();
-        if (!walkIn) {
-          db.prepare(
-            "INSERT INTO customers (name, phone, email, address) VALUES ('Walk-in Customer', '', '', '')"
-          ).run();
+        db.exec('DROP TRIGGER IF EXISTS prevent_sale_deletion');
+        try {
+          for (const table of RESET_TABLES) {
+            db.prepare(`DELETE FROM ${table}`).run();
+          }
+          for (const table of RESET_TABLES) {
+            db.prepare('DELETE FROM sqlite_sequence WHERE name = ?').run(table);
+          }
+          const walkIn = db.prepare("SELECT id FROM customers WHERE name = 'Walk-in Customer'").get();
+          if (!walkIn) {
+            db.prepare(
+              "INSERT INTO customers (name, phone, email, address) VALUES ('Walk-in Customer', '', '', '')"
+            ).run();
+          }
+        } finally {
+          db.exec(`
+            CREATE TRIGGER IF NOT EXISTS prevent_sale_deletion
+            BEFORE DELETE ON transactions
+            WHEN OLD.status IS NOT 0
+            BEGIN
+              SELECT RAISE(ABORT, 'Only held orders can be deleted');
+            END;
+          `);
         }
       });
       wipe();

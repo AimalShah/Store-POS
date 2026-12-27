@@ -1,3 +1,4 @@
+import { discountRate } from '../lib/saleActivity';
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -65,12 +66,15 @@ export default function ReportsView({ symbol }: Props) {
   const exportCsv = () => {
     if (!report) return;
     const s = report.summary;
-    const header = ['Section', 'Label', 'Count', 'Amount'];
+    const header = ['Section', 'Label', 'Count', 'Amount', 'Discount %'];
     const rows: (string | number)[][] = [
       ['Summary', 'Sales', s.saleCount, s.totalSales.toFixed(2)],
       ['Summary', 'Items sold', s.itemsSold, ''],
       ['Summary', 'Subtotal', '', s.subtotal.toFixed(2)],
-      ['Summary', 'Discount', '', `-${s.discount.toFixed(2)}`],
+      ['Summary', 'Order discounts (net)', '', (-s.discount).toFixed(2)],
+      ...(report.dailyDiscounts ?? []).map((day) => [
+        'Daily paid discount', day.day, '', (day.discountCents / 100).toFixed(2), `${discountRate(day)}%`,
+      ]),
       ['Summary', 'Tax', '', s.tax.toFixed(2)],
       ...report.byCategory.map((c) => [
         'By category',
@@ -91,7 +95,7 @@ export default function ReportsView({ symbol }: Props) {
         b.revenue.toFixed(2),
       ]),
     ];
-    downloadCsv(`report-${start.slice(0, 10)}-to-${end.slice(0, 10)}.csv`, header, rows);
+    downloadCsv(`report-${start.slice(0, 10)}-to-${end.slice(0, 10)}.csv`, header, rows.map((row) => row.length === 4 ? [...row, ''] : row));
   };
 
   const summaryCards = report && [
@@ -181,6 +185,36 @@ export default function ReportsView({ symbol }: Props) {
               </Card>
             ))}
           </div>
+
+          {!!report.dailyDiscounts?.length && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Daily discounts on paid sales</CardTitle>
+              </CardHeader>
+              <CardContent className="max-h-64 overflow-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Day</TableHead>
+                      <TableHead>Before discounts and tax</TableHead>
+                      <TableHead>Discount</TableHead>
+                      <TableHead>Discount %</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {report.dailyDiscounts.map((day) => (
+                      <TableRow key={day.day}>
+                        <TableCell>{day.day}</TableCell>
+                        <TableCell>{symbol} {(day.grossCents / 100).toFixed(2)}</TableCell>
+                        <TableCell>{symbol} {(day.discountCents / 100).toFixed(2)}</TableCell>
+                        <TableCell>{discountRate(day)}%</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>

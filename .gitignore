@@ -8,3 +8,5 @@ release/
 *.db
 *.db-journal
 test-results/
+
+.demo/

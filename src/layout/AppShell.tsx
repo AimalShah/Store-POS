@@ -1,3 +1,4 @@
+import { DrawerCount } from '../components/DrawerCount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
@@ -266,7 +267,6 @@ export default function AppShell() {
   const [stockFilter, setStockFilter] = useState<'low' | 'out' | null>(null);
   const [drawerSession, setDrawerSession] = useState<DrawerSession | null>(null);
   const [closeDrawerOpen, setCloseDrawerOpen] = useState(false);
-  const [countedCash, setCountedCash] = useState('');
 
   // Confirmation gate for leaving the current mode/screen.
   const pendingAction = useRef<(() => void) | null>(null);
@@ -349,22 +349,6 @@ export default function AppShell() {
       /* ignore */
     }
   }, [settings?.till]);
-
-  const handleCloseDrawer = async () => {
-    if (!drawerSession) return;
-    const cash = parseFloat(countedCash);
-    if (isNaN(cash) || cash < 0) {
-      return;
-    }
-    try {
-      await api.closeDrawerSession(drawerSession.id, { countedCash: cash });
-      setDrawerSession(null);
-      setCloseDrawerOpen(false);
-      setCountedCash('');
-    } catch {
-      /* ignore */
-    }
-  };
 
   useEffect(() => {
     void loadHeld();
@@ -586,7 +570,7 @@ export default function AppShell() {
       case 'stock':
         return <StockView symbol={symbol} initialFilter={stockFilter ?? undefined} />;
       case 'drawer':
-        return <DrawerView settings={settings} onDrawerChange={reload} />;
+        return <DrawerView settings={settings} onDrawerChange={()=>{void loadDrawerSession();void reload();}} />;
       case 'team':
         return <TeamView />;
       case 'settings':
@@ -777,8 +761,7 @@ export default function AppShell() {
           {/* Drawer Status Indicator */}
           {drawerSession && canAccess(role, 'drawer') && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+              <DropdownMenuTrigger render={<Button
                   variant="outline"
                   size="sm"
                   className="h-8 gap-1.5 text-emerald-600 border-emerald-200 bg-emerald-50"
@@ -786,8 +769,7 @@ export default function AppShell() {
                   <AlertTriangle className="size-4" />
                   <span className="hidden md:inline">{t('shell.drawerOpen')}</span>
                   <ChevronDown className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuItem onClick={() => goTo('drawer')}>
                   <ReceiptText className="size-4 mr-2" />
@@ -796,7 +778,6 @@ export default function AppShell() {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onClick={() => {
-                    setCountedCash(String(drawerSession.floatAmount + (drawerSession.variance || 0)));
                     setCloseDrawerOpen(true);
                   }}
                 >
@@ -987,34 +968,8 @@ export default function AppShell() {
       />
       <Toaster />
 
-      {/* Close Drawer Dialog */}
-      <AlertDialog open={closeDrawerOpen} onOpenChange={setCloseDrawerOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('drawer.endDay')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('drawer.endDayDesc')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="counted-cash-topbar">{t('drawer.counted', { symbol })}</Label>
-            <Input
-              id="counted-cash-topbar"
-              type="number"
-              step="0.01"
-              min={0}
-              value={countedCash}
-              onChange={(e) => setCountedCash(e.target.value)}
-              placeholder="0.00"
-              autoFocus
-            />
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setCloseDrawerOpen(false)}>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleCloseDrawer}>{t('shell.closeDrawer')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {closeDrawerOpen && drawerSession && <DrawerCount session={drawerSession} symbol={symbol}
+        dismiss={()=>setCloseDrawerOpen(false)} refresh={()=>setDrawerSession(null)}/>}
 
       <AlertDialog open={confirmOpen} onOpenChange={(o) => !o && setConfirmOpen(false)}>
         <AlertDialogContent>

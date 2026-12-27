@@ -1,3 +1,5 @@
+import { describeAudit } from './lib/audit-description.js';
+import { migrateLedger } from './lib/ledger.js';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
@@ -34,6 +36,16 @@ export async function initDatabase(filePath) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 
   db = new Database(filePath);
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='transactions'").get()
+      && !db.prepare("SELECT 1 FROM sqlite_master WHERE name='drawer_events'").get()) {
+    const backupPath = filePath + '.before-ledger-' + Date.now() + '.sqlite';
+    await db.backup(backupPath);
+    const snapshot = new Database(backupPath, { readonly: true });
+    try {
+      if (snapshot.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Backup verification failed');
+    } finally { snapshot.close(); }
+    logger.info({ backupPath }, 'Verified pre-upgrade backup');
+  }
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
@@ -194,6 +206,13 @@ export async function initDatabase(filePath) {
       date TEXT NOT NULL,
       shift_id INTEGER
     );
+
+    CREATE TRIGGER IF NOT EXISTS prevent_sale_deletion
+    BEFORE DELETE ON transactions
+    WHEN OLD.status IS NOT 0
+    BEGIN
+      SELECT RAISE(ABORT, 'Only held orders can be deleted');
+    END;
 
     CREATE TABLE IF NOT EXISTS shifts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -421,6 +440,12 @@ logger.debug('db.exec() completed successfully');
     }
   } catch {
     /* ignore */
+  }
+
+  migrateLedger(db);
+  const printerColumns = db.pragma('table_info(printer_settings)');
+  for (const name of ['receipt_ascii','kot_ascii']) {
+    if (!printerColumns.some(c=>c.name===name)) db.exec('ALTER TABLE printer_settings ADD COLUMN '+name+' INTEGER NOT NULL DEFAULT 1');
   }
 
   // Migration: add cost column to product_sizes if it was created by an older
@@ -742,6 +767,7 @@ export function mapTransaction(row) {
     _id: row.id,
     id: row.id,
     ref_number: row.ref_number,
+    refund_staff: row.refund_staff, reversed_at: row.reversed_at, refunded: row.refunded, reversed_by: row.reversed_by, reversal_till: row.reversal_till,
     customer: row.customer,
     customer_name: row.customer_name,
     status: row.status,
@@ -755,7 +781,7 @@ export function mapTransaction(row) {
     paid: row.paid,
     change: row.change,
     payment_type: row.payment_type,
-    payment_breakdown,
+    payment_breakdown: Array.isArray(payment_breakdown) ? payment_breakdown.filter(line=>line && typeof line.method==='string') : [],
     items,
     date: row.date,
     shift_id: row.shift_id,
@@ -829,6 +855,7 @@ export function mapPrinterSettings(row) {
     kotNetworkHost: row.kot_network_host || '',
     kotNetworkPort: row.kot_network_port || 9100,
     kotWidth: row.kot_width || 58,
+    receiptAscii: !!row.receipt_ascii, kotAscii: !!row.kot_ascii,
     autoPrintKot: !!row.auto_print_kot,
   };
 }
@@ -842,7 +869,7 @@ export function auditLog(db, userId, userName, action, entityType, entityId, old
     newValue ? JSON.stringify(newValue) : null);
 }
 
-export function mapAuditLog(row) {
+export function mapAuditLog(row,symbol) {
   if (!row) return null;
   return {
     id: row.id,
@@ -851,9 +878,8 @@ export function mapAuditLog(row) {
     action: row.action,
     entityType: row.entity_type,
     entityId: row.entity_id,
-    oldValue: row.old_value ? JSON.parse(row.old_value) : null,
-    newValue: row.new_value ? JSON.parse(row.new_value) : null,
-    createdAt: row.created_at,
+    description: describeAudit(row,symbol),
+    createdAt: row.created_at.includes('T') ? row.created_at : row.created_at.replace(' ','T')+'Z',
   };
 }
 

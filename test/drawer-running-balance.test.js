@@ -94,7 +94,7 @@ describe('Drawer running balance', () => {
 
     const { data } = await app.client.request(`/api/drawer/${opened.session.id}/close`, {
       method: 'POST',
-      body: JSON.stringify({ countedCash: 145 }),
+      body: JSON.stringify({ reason: 'Recounted', countedCash: 145 }),
     });
     expect(data.session.runningBalance).toBe(150);
     expect(data.session.variance).toBe(5);

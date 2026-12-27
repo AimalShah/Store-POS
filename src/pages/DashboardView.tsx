@@ -439,7 +439,7 @@ export default function DashboardView({
                   iconBg: 'bg-emerald-100',
                   badge: {
                     label: open ? t('dash.live') : t('dash.closed'),
-                    variant: open ? 'default' : 'outline',
+                    variant: open ? 'default' as const : 'outline' as const,
                   },
                   spark: state.trend.map(() => 0),
                   sparkColor: 'var(--chart-3)',
@@ -483,11 +483,9 @@ export default function DashboardView({
               <TooltipTrigger
                 render={
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" size="icon-sm" className="ml-1" aria-label={t('dash.exportDashboard')}>
+                    <DropdownMenuTrigger render={<Button variant="outline" size="icon-sm" className="ml-1" aria-label={t('dash.exportDashboard')}>
                         <Download className="size-3.5" />
-                      </Button>
-                    </DropdownMenuTrigger>
+                      </Button>} />
                     <DropdownMenuContent align="end" className="w-48">
                       <DropdownMenuItem onClick={() => handleExport('xlsx')}>
                         <FileSpreadsheet className="size-4 mr-2" /> {t('sales.exportExcel')}

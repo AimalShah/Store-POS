@@ -8,17 +8,13 @@ type Props = {
   symbol: string;
 };
 
-// Bill header shows only the sequence tail of INV-YYYYMMDD-NNN refs (e.g. 013).
-function orderNumber(tx: Transaction): string {
-  const m = String(tx.ref_number ?? '').match(/(\d+)\s*$/);
-  return m ? m[1].slice(-3).padStart(3, '0') : String(tx.id ?? '');
-}
+import { orderNumber, invoiceDiscount, discountRate } from '../lib/saleActivity';
 
 export default function Invoice({ tx, settings, symbol }: Props) {
   const { t } = useLocale();
   const items = Array.isArray(tx.items) ? tx.items : [];
-  const subtotal = Number(tx.subtotal ?? 0);
-  const discount = Number(tx.discount ?? 0);
+  const discount = invoiceDiscount(tx);
+  const subtotal = discount.grossCents / 100;
   const tax = Number(tx.tax ?? 0);
   const total = Number(tx.total ?? 0);
   const paid = Number(tx.paid ?? total);
@@ -35,7 +31,9 @@ export default function Invoice({ tx, settings, symbol }: Props) {
   const totalLabel = t('inv.total');
 
   const totals: Array<[string, string]> = [[t('inv.subtotal'), `${symbol}${subtotal.toFixed(2)}`]];
-  if (discount > 0) totals.push([t('inv.discount'), `-${symbol}${discount.toFixed(2)}`]);
+  if (discount.discountCents > 0) {
+    totals.push([`${t('inv.discount')} (${discountRate(discount)}%)`, `-${symbol}${(discount.discountCents / 100).toFixed(2)}`]);
+  }
   if (tax > 0) totals.push([settings?.tax || t('inv.tax'), `${symbol}${tax.toFixed(2)}`]);
   totals.push([totalLabel, `${symbol}${total.toFixed(2)}`]);
   if (tx.payment_breakdown && tx.payment_breakdown.length > 0) {
@@ -51,7 +49,7 @@ export default function Invoice({ tx, settings, symbol }: Props) {
     <div className="font-mono text-sm relative">
       {isVoided && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="text-4xl font-extrabold text-destructive/20 rotate-[-30deg] select-none">{t('inv.voided')}</div>
+          <div className="text-4xl font-extrabold text-destructive/20 rotate-[-30deg] select-none">{tx.refunded ? 'REFUNDED' : t('inv.voided')}</div>
         </div>
       )}
       {logo ? <img className="mx-auto mb-2 h-16 w-auto object-contain" src={logo} alt="" /> : null}
@@ -68,6 +66,7 @@ export default function Invoice({ tx, settings, symbol }: Props) {
 
       <div className="mt-2 text-center font-semibold tracking-widest">{t('inv.order', { number: orderNumber(tx) })}</div>
 
+      <div className="text-center">{tx.ref_number}</div>
       <div className="mt-2 space-y-0.5">
         {meta.map(([label, value]) => (
           <div key={label} className="flex justify-between">

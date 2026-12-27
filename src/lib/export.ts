@@ -1,3 +1,4 @@
+import { orderNumber, tenders } from './saleActivity';
 // Offline export helpers. #12 adds xlsx + native save dialogs on top of
 // these; reports reuse the same path to push a report out.
 
@@ -48,20 +49,22 @@ export type ExportRow = Record<string, string | number | null | undefined>;
 // order is fixed from the first row so partial datasets still export cleanly.
 export function salesRows(txs: Transaction[]): ExportRow[] {
   return txs.map((t) => ({
-    id: t.id,
+    id: Math.abs(t.id),
+    order: t.status===0?'':orderNumber(t),
+    net: t.status===1||t.refunded?t.total:0,
     ref_number: t.ref_number,
     date: t.date,
     customer: t.customer_name,
     cashier: t.user,
     till: t.till,
-    status: t.status === 1 ? 'Paid' : t.status === 0 ? 'Hold' : 'Refund',
+    status: t.payout ? 'Refund' : t.refunded ? 'Original sale' : t.status === 1 ? 'Paid' : t.status === 0 ? 'Hold' : 'Void',
     subtotal: Number(t.subtotal || 0),
     discount: Number(t.discount || 0),
     tax: Number(t.tax || 0),
     total: Number(t.total || 0),
     paid: Number(t.paid || 0),
     change: Number(t.change || 0),
-    payment: PAYMENT_NAMES[t.payment_type] || t.payment_type,
+    payment: tenders(t).length>1?tenders(t).map(p=>p.method+' '+p.amount).join(' / '):PAYMENT_NAMES[t.payment_type] || t.payment_type,
     items: (t.items || []).reduce((n, i) => n + i.quantity, 0),
   }));
 }

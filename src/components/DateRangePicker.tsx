@@ -103,9 +103,9 @@ export function DateRangePicker({
                 return;
               }
               const start = new Date(result.start);
-              start.setUTCHours(0, 0, 0, 0);
+              start.setHours(0, 0, 0, 0);
               const end = new Date(result.end);
-              end.setUTCHours(23, 59, 59, 999);
+              end.setHours(23, 59, 59, 999);
               onChange({
                 preset: 'custom',
                 range: {

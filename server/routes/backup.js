@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { getDbPath } from '../db.js';
+import { getDb, getDbPath } from '../db.js';
 import {
   asyncHandler,
   requireAdmin,
@@ -40,7 +40,7 @@ router.post(
     const backupName = generateBackupName();
     const backupPath = path.join(backupsDir, backupName);
 
-    fs.copyFileSync(dbPath, backupPath);
+    await getDb().backup(backupPath);
 
     const stats = fs.statSync(backupPath);
     res.json({
@@ -112,7 +112,7 @@ router.post(
 
     const safetyBackupName = `pos-v3-pre-restore-${Date.now()}.sqlite`;
     const safetyBackupPath = path.join(backupsDir, safetyBackupName);
-    fs.copyFileSync(dbPath, safetyBackupPath);
+    await getDb().backup(safetyBackupPath);
 
     fs.copyFileSync(backupPath, dbPath);
 

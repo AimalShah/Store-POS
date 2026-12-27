@@ -21,7 +21,7 @@ describe('Drawer: summary does not crash with closed sessions', () => {
     const sessionId = open.session.id;
     const { data: closed } = await app.client.request(
       `/api/drawer/${sessionId}/close`,
-      { method: 'POST', body: JSON.stringify({ countedCash: 105 }) }
+      { method: 'POST', body: JSON.stringify({ reason: 'Recounted', countedCash: 105 }) }
     );
     expect(closed.session.status).toBe('closed');
 
@@ -40,7 +40,7 @@ describe('Drawer: summary does not crash with closed sessions', () => {
       );
       await app.client.request(
         `/api/drawer/${open.session.id}/close`,
-        { method: 'POST', body: JSON.stringify({ countedCash: 55 + i }) }
+        { method: 'POST', body: JSON.stringify({ reason: 'Recounted', countedCash: 55 + i }) }
       );
     }
 
@@ -74,7 +74,7 @@ describe('Drawer: summary does not crash with closed sessions', () => {
     const sessionId = open.session.id;
     const { data: closed } = await app.client.request(
       `/api/drawer/${sessionId}/close`,
-      { method: 'POST', body: JSON.stringify({ countedCash: 110 }) }
+      { method: 'POST', body: JSON.stringify({ reason: 'Recounted', countedCash: 110 }) }
     );
     expect(closed.session.variance).toBe(-10);
   });
@@ -87,7 +87,7 @@ describe('Drawer: summary does not crash with closed sessions', () => {
     const sessionId = open.session.id;
     const { data: closed } = await app.client.request(
       `/api/drawer/${sessionId}/close`,
-      { method: 'POST', body: JSON.stringify({ countedCash: 95 }) }
+      { method: 'POST', body: JSON.stringify({ reason: 'Recounted', countedCash: 95 }) }
     );
     expect(closed.session.variance).toBe(5);
   });
@@ -100,7 +100,7 @@ describe('Drawer: summary does not crash with closed sessions', () => {
     const sessionId = open.session.id;
     const { data: closed } = await app.client.request(
       `/api/drawer/${sessionId}/close`,
-      { method: 'POST', body: JSON.stringify({ countedCash: 100 }) }
+      { method: 'POST', body: JSON.stringify({ reason: 'Recounted', countedCash: 100 }) }
     );
     expect(closed.session.variance).toBe(0);
   });

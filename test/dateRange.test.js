@@ -1,16 +1,17 @@
 import { buildDateRange, previousRange, nextRangeDraft } from '../src/lib/dateRange';
 
 function dayStart(d) {
-  return d.slice(0, 10);
+  const date = new Date(d);
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 }
 
 describe('buildDateRange', () => {
-  const now = new Date('2026-08-13T15:04:00.000Z');
+  const now = new Date('2026-08-13T15:04:00.000');
 
   test('today spans a single calendar day from 00:00 to 23:59', () => {
     const r = buildDateRange('today', now);
     expect(dayStart(r.start)).toBe('2026-08-13');
-    expect(new Date(r.start).getUTCHours()).toBe(0);
+    expect(new Date(r.start).getHours()).toBe(0);
     expect(dayStart(r.end)).toBe('2026-08-13');
   });
 

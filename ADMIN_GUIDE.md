@@ -231,26 +231,12 @@ sqlite3 ~/.config/POS/server/databases/pos-v3.sqlite "PRAGMA wal_checkpoint(FULL
 ```bash
 # Check size
 du -h ~/.config/POS/server/databases/pos-v3.sqlite
-
-# If > 500 MB, consider archiving old transactions
 ```
 
-### Archive Old Transactions (Advanced)
-> Only if DB grows large (>500 MB). Requires SQL knowledge.
+### Retain sales history
 
-```sql
--- Create archive table
-CREATE TABLE transactions_archive AS
-SELECT * FROM transactions WHERE date < '2023-01-01';
-
--- Delete from main table
-DELETE FROM transactions WHERE date < '2023-01-01';
-
--- Vacuum after
-VACUUM;
-```
-
-> Archived data won't appear in Sales/Reports. Keep archive DB separate for audits.
+Keep completed, refunded and cancelled sales in the database for reports and audits.
+Use backups or exports for separate copies. Only unpaid held orders can be discarded from the till.
 
 ### Schema Migrations
 - Automatic on app startup (see `server/db.js`)
